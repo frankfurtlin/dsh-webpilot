@@ -3,6 +3,31 @@
 本文件记录 dsh-webpilot 对外可见的变化。`1.2.0` 及更早的提交历史见 `git log`。
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.0] — 2026-12-11
+
+### 新增
+
+- **对话框可以选择「确定」**：`webpilot_click` / `press` / `type` 新增 `acceptDialog`
+  与 `dialogText`。默认仍是一律 dismiss（安全），只有显式声明的那一次、且只对 3 秒内
+  的第一个弹窗生效；`prompt` 会用 `dialogText` 作答。动作回执里的 `dialogs[]` 现在带
+  `accepted`，模型能分清「弹窗被取消」和「按钮没反应」——删除确认类流程终于走得通。
+- **下载回执**：动作触发的下载会记下来，回执里带 `downloads: [{filename, path, state,
+  url}]`，完成时给真实落盘路径与字节数；`webpilot_status` 也会列最近几条。落盘目录默认
+  `<DSH_HOME>/webpilot/downloads`，可用新配置 `downloadsDir` 覆盖。
+- **页面自己开的 tab 可见、可接管**：点击触发的 `window.open` / `target=_blank` 会记成
+  `newTabs: [{targetId, url, title}]`；新增 `webpilot_tabs` 列出当前 tab 与这些弹窗，
+  `webpilot_use_tab` 把会话切过去（旧 tab 关闭、URL 记住），之后 snapshot/click 直接作用
+  在新 tab 上。OAuth 弹窗、PDF 阅读器、分享窗口不再消失在视野外。
+- 新建 tab 与接管 tab 共用同一套初始化（`installPage`）：接管来的页面同样装弹窗处理、
+  视口与一次性激活，不会漏掉 confirm 处理而卡住后续命令。
+
+### 测试
+
+- 单测 23 条（新增回执记账：对话框授权窗口、下载/新 tab 只报一次、不跨会话错报）；
+  `backend-smoke` 152 条，新增默认 dismiss / 显式 accept / prompt 作答、下载完成并读到文件
+  内容、`window.open` 被发现→`tabs` 列出→`use_tab` 切换→新 tab 可点，以及 `clickText`
+  命中同源 iframe 里的控件。
+
 ## [1.5.0] — 2026-12-11
 
 ### 新增

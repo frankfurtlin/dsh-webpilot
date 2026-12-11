@@ -4,7 +4,7 @@
 
 **把浏览器搬进 DSH 宿主：每个会话一个标签页，AI 用 `webpilot_*` 工具操作，你在右侧栏实时看着并随时接手。**
 
-[![Version](https://img.shields.io/badge/version-1.5.0-blue)](package.json)
+[![Version](https://img.shields.io/badge/version-1.6.0-blue)](package.json)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 [English](README.md) · **简体中文**
@@ -78,6 +78,8 @@ SSO 跳转、短信/邮箱验证码、扫码登录、图形验证码。WebPilot 
 | `webpilot_press` | 按一个键（Enter/Tab/Escape/方向键/PageUp/Down…） |
 | `webpilot_scroll` | 滚动（down/up/left/right/top/bottom） |
 | `webpilot_wait` | **等条件成立**：选择器出现 / 文本出现（`gone:true` 则等消失），默认 10s、上限 120s，超时返回 `matched:false` 不抛错 |
+| `webpilot_tabs` | 列出本会话可操作的 tab：自己当前那个 + 页面自己开的（`window.open` / `target=_blank`，比如 OAuth 弹窗、PDF 阅读器） |
+| `webpilot_use_tab` | 切到 `webpilot_tabs` 里的某个 tab：旧 tab 关闭（URL 记住），新 tab 立即成为会话页，面板跟着切 |
 | `webpilot_look` | **标注截图**：视口截图 + 每个可点元素的编号框 + 同编号 legend，编号与 `snapshot`/`click` 完全同一套；被浮层盖住的元素不编号（点了也会被预检拒绝） |
 | `webpilot_screenshot` | 截图作为图片附件返回给模型 |
 | `webpilot_eval` | 在页面上下文里跑 JS 并取 JSON 结果（读 localStorage、借用登录态调接口、批量 DOM 操作） |
@@ -188,7 +190,7 @@ node e2e/run-all.mjs         # 串起来跑，写一份 e2e/shots/run-all-*/summ
 验收走的是**隔离 dev 实例**（`DSH_HOME=~/workspace/.dsh-dev`，端口 3090，raw CDP 驱动，无 Playwright），
 永远不会碰线上 3080；步骤与产物说明见 `e2e/README.md`。
 
-本机实测（2026-12-11，1.5.0）：`npm test` **20/20**；`run-all` **5/5 步全 PASS** —— backend 141/141、routes 23/23、auto-reveal 15/15、address-bar 16/16、gui-verify 24/24。
+本机实测（2026-12-11，1.6.0）：`npm test` **23/23**；`run-all` **5/5 步全 PASS** —— backend 152/152、routes 23/23、auto-reveal 15/15、address-bar 16/16、gui-verify 24/24。
 backend 新增的 12 条 ref 断言覆盖：重渲染后编号不变、旧编号仍点中它当初指的元素、失效编号被拒绝且不误点别人、退役编号不复用、克隆节点后编号仍唯一、歧义文字列候选。
 
 早先记录（2026-11-18，1.0.0）：`run-all` **5/5 步全 PASS** —— backend 57/57、routes 23/23、auto-reveal 15/15、address-bar 16/16、gui-verify 24/24；

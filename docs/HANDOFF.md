@@ -367,3 +367,42 @@ TZ=Asia/Shanghai node e2e/address-bar.mjs
   `Target.setAutoAttach` 接子 target、按 frame 派发 ref 与坐标——单独一版。
 - closed shadow root 按浏览器设计就读不到。
 - iframe 内部 `scrollIntoView` 被站点改写时没有 wheel 兜底（和主文档同一个已知问题）。
+
+## 12. 追加（2026-12-11 夜）：动作回执——对话框、下载、新 tab（1.6.0）
+
+### 12.1 为什么
+
+动作失败最常见的三种「不是页面的错」：confirm 被默认取消（删除/离开确认类流程永远走不通）、
+下载落到磁盘没人知道路径、`window.open` 的新窗口不在任何人的视野里。三者都在浏览器侧，
+不在 DOM 里，模型只能靠猜。
+
+### 12.2 改了什么
+
+- `installPage()`：新建 tab 与接管 tab 共用一套初始化（Page.enable、弹窗处理、视口、
+  一次性激活）。以前只有 ensureSession 有这套，接管来的页面会漏掉弹窗处理。
+- 弹窗：`armDialogAccept()` 在动作前武装 3 秒窗口；`Page.javascriptDialogOpening` 只在
+  窗口内接受，`prompt` 用 `dialogText` 作答；回执 `dialogs[]` 带 `accepted`。
+- 下载：`Browser.setDownloadBehavior {allow, eventsEnabled}` + `Browser.downloadWillBegin
+  /downloadProgress` 记 `{guid, filename, state, path}`；按最近动作会话归因（浏览器级事件
+  不带会话），`recentDownloads()` 供 status 用。
+- 新 tab：`Target.setDiscoverTargets` + `Target.targetCreated`，只认有 `openerId` 的页面
+  （自己 `Target.createTarget` 的没有 opener，不会被当成弹窗）；`takeActionExtras()` 把
+  未报过的下载/新 tab 挂到本次动作回执；`listTabs()` / `useTab()` 支撑
+  `webpilot_tabs` / `webpilot_use_tab`。
+- `withActionExtras()` 统一合并 dialogs / downloads / newTabs。
+
+### 12.3 验证
+
+- 真机探针发现并修掉一个测试自身的问题：从 opener 的 realm 给 popup 加监听再跨 realm
+  读计数不可靠（监听不触发/写不回），改用页面自己的 inline handler 验证「点击到达」。
+- `backend-smoke` 152/152：默认 dismiss、显式 accept、prompt 作答、`acceptDialog: "yes"`
+  不生效、下载完成且文件内容正确、`window.open` → newTabs → tabs → use_tab → 新 tab 可点、
+  `clickText` 命中同源 iframe 控件。
+- 单测 23/23（回执记账：只报一次、不跨会话错报、非布尔 accept 不武装）。
+
+### 12.4 剩下的
+
+- 下载文件名冲突时 Chrome 的行为（`allow` 模式可能覆盖同名文件）没有做特殊处理；
+  需要保留历史的话可以在后续版本改成 `allowAndName` + 回执里映射原文件名。
+- 新 tab 只认「页面自己开的」；用户手动开的 tab 不属于任何会话（这是产品边界）。
+- OOPIF 跨域 iframe 仍未打通（见 §11.4）。

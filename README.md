@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-[![Version](https://img.shields.io/badge/version-1.5.0-blue)](package.json)
+[![Version](https://img.shields.io/badge/version-1.6.0-blue)](package.json)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Platform](https://img.shields.io/badge/DSH-DeepSeek%20Harness-5b5ef7)](https://github.com/frankfurtlin/dsh-pocket)
 
@@ -68,7 +68,7 @@ Requirements: DSH with a `web` profile (`dsh` engine `>= 0.1.5-rc.2`), Node.js `
 
 ## Usage
 
-The agent gets fourteen tools. `status` reports whether the browser is up and which tab this session owns. `navigate` opens a URL, and `snapshot` reads the page as numbered interactive elements (each with its `box`, and links with their absolute `href`) plus visible text. `look` returns an **annotated screenshot**: the same numbers drawn onto the image with a matching legend, so "click the 7th element" is visible in the picture and usable as an index — and it only numbers elements that are actually clickable, because anything behind an overlay is left out. `click`, `drag`, `type`, `press` and `scroll` act on it with real input events, so focus, hover and React/Vue controlled inputs behave like a human click. `screenshot` returns the page as an image. `wait` blocks until a selector or a piece of text appears (or disappears). `ask_human` hands the tab to a person and blocks until they press Done. `close` closes the tab and leaves the profile alone.
+The agent gets sixteen tools. `status` reports whether the browser is up and which tab this session owns. `navigate` opens a URL, and `snapshot` reads the page as numbered interactive elements (each with its `box`, and links with their absolute `href`) plus visible text. `look` returns an **annotated screenshot**: the same numbers drawn onto the image with a matching legend, so "click the 7th element" is visible in the picture and usable as an index — and it only numbers elements that are actually clickable, because anything behind an overlay is left out. `click`, `drag`, `type`, `press` and `scroll` act on it with real input events, so focus, hover and React/Vue controlled inputs behave like a human click. `screenshot` returns the page as an image. `wait` blocks until a selector or a piece of text appears (or disappears). `ask_human` hands the tab to a person and blocks until they press Done. `tabs` and `use_tab` take over a tab the page opened by itself (OAuth popup, PDF viewer) — the tab appears in `newTabs` of the click that opened it. `close` closes the tab and leaves the profile alone.
 
 Five of them exist because the plain click-and-type loop is not always enough:
 
@@ -128,6 +128,7 @@ The fields below are the ones worth knowing. The full list is `DEFAULT_CONFIG` i
 | `screencastQuality` / `screencastMaxWidth` | `60` / `1440` | Panel picture quality and stream width |
 | `askHumanTimeoutSeconds` | `600` | Default budget for `webpilot_ask_human` |
 | `idleShutdownMinutes` | `10` | Stop Chrome after N idle minutes; 0 keeps it alive |
+| `downloadsDir` | `''` | Where downloads are written; empty = `<DSH_HOME>/webpilot/downloads`, next to the profile |
 | `maxTabs` | `16` | Cap on open session tabs. When a new session needs a tab and the cap is reached, the least recently used tab is closed and reopened at its last URL on the session's next call. `0` = no cap |
 | `autoStart` / `startTimeoutMs` | `false` / `20000` | Start with the host; wait for the DevTools endpoint |
 | `effects` / `effectLeadMs` / `lazyTools` | `true` / `260` / `false` | Panel effects, their lead time, tool gating |
@@ -152,9 +153,9 @@ The installer reads `DSH_PROFILE_DIR` (default `~/.dsh/profiles/web`), `DSH_SERV
 
 Two levels, both dependency-free:
 
-- `npm test` — 20 pure unit tests (`node:test`): address normalization, the stale-ref message, effect-box filtering, the hand-over state machine, and the snapshot text projection. No Chrome, no DSH; this is what CI runs.
+- `npm test` — 23 pure unit tests (`node:test`): address normalization, the stale-ref message, effect-box filtering, the hand-over state machine, and the snapshot text projection. No Chrome, no DSH; this is what CI runs.
 - `TZ=Asia/Shanghai node e2e/backend-smoke.mjs` — the host half against a real Chrome over raw CDP: navigation, effect order, real clicks, drag, wait, `look`, the ref contract (a re-render keeps every ref, a vanished one is refused as stale), and the `ask_human` hand-over.
-- `TZ=Asia/Shanghai node e2e/run-all.mjs` — the five-step acceptance on an isolated dev instance (`:3090`, `DSH_HOME=~/workspace/.dsh-dev`, never production): host smoke 141, HTTP routes 23, sidebar auto-reveal 15, address bar 16, and one real agent turn 24 assertions. Prerequisites are in [e2e/README.md](e2e/README.md).
+- `TZ=Asia/Shanghai node e2e/run-all.mjs` — the five-step acceptance on an isolated dev instance (`:3090`, `DSH_HOME=~/workspace/.dsh-dev`, never production): host smoke 152, HTTP routes 23, sidebar auto-reveal 15, address bar 16, and one real agent turn 24 assertions. Prerequisites are in [e2e/README.md](e2e/README.md).
 
 ## Docs
 

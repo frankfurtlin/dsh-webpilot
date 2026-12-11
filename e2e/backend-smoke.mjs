@@ -17,7 +17,7 @@
  */
 
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BrowserManager, normalizeAddress, sleep } from '../lib/browser.js'
@@ -765,6 +765,147 @@ async function main() {
     check('the shadow-root button received the click', npHits.shadow === 1, JSON.stringify(npHits))
     check('the iframe button received the click through top-page coordinates', npHits.frame === 1, JSON.stringify(npHits))
     check('the nested iframe button received the click', npHits.nested === 1, JSON.stringify(npHits))
+
+    // clickText walks the same registry, so a label inside a same-origin frame is
+    // reachable by text as well.
+    await manager.evaluate(SESSION, "(() => { window.__npHits.frame = 0; return 'ok' })()")
+    const frameTextClick = await manager.clickText(SESSION, 'FRAME_BTN')
+    check(
+      'clickText reaches a control inside a same-origin iframe',
+      frameTextClick.index === sameRef && (await manager.evaluate(SESSION, 'window.__npHits.frame')) === 1,
+      JSON.stringify(frameTextClick),
+    )
+
+    // --------------------------------------------- dialogs / downloads / tabs
+    // Receipts: things an action causes outside the page itself. A confirm used
+    // to be dismissed blindly (so "delete" never worked); a download went to
+    // disk with no path; a window.open was invisible.
+    await manager.navigate(SESSION, 'about:blank')
+    await manager.evaluate(
+      SESSION,
+      `(() => {
+        document.body.innerHTML = '';
+        window.__npConfirm = 0;
+        window.__npPrompt = '';
+        const button = (label, onClick) => {
+          const el = document.createElement('button');
+          el.textContent = label;
+          el.style.cssText = 'position:fixed;left:40px;top:40px';
+          el.addEventListener('click', onClick);
+          document.body.append(el);
+          return el;
+        };
+        button('CONFIRM_BTN', () => {
+          if (window.confirm('确定删除？')) window.__npConfirm += 1;
+        });
+        button('PROMPT_BTN', () => {
+          window.__npPrompt = window.prompt('名字？') || '';
+        }).style.top = '80px';
+        return 'ok';
+      })()`,
+    )
+    const dialogSnap = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 20 })
+    const dialogRef = (label) => dialogSnap.elements.find((element) => element.label === label)?.index
+    const dismissed = await manager.click(SESSION, dialogRef('CONFIRM_BTN'))
+    check(
+      'a confirm is dismissed by default and reported',
+      (await manager.evaluate(SESSION, 'window.__npConfirm')) === 0
+        && dismissed.dialogs?.[0]?.accepted === false
+        && /确定删除/.test(dismissed.dialogs?.[0]?.message ?? ''),
+      JSON.stringify(dismissed.dialogs),
+    )
+    const accepted = await manager.click(SESSION, dialogRef('CONFIRM_BTN'), { acceptDialog: true })
+    check(
+      'acceptDialog accepts that confirm',
+      (await manager.evaluate(SESSION, 'window.__npConfirm')) === 1 && accepted.dialogs?.[0]?.accepted === true,
+      JSON.stringify(accepted.dialogs),
+    )
+    const promptAccepted = await manager.click(SESSION, dialogRef('PROMPT_BTN'), { acceptDialog: true, dialogText: 'webpilot' })
+    check(
+      'a prompt gets the supplied answer',
+      (await manager.evaluate(SESSION, 'window.__npPrompt')) === 'webpilot' && promptAccepted.dialogs?.[0]?.accepted === true,
+      JSON.stringify(promptAccepted.dialogs),
+    )
+    let noAcceptError = null
+    try {
+      await manager.click(SESSION, dialogRef('CONFIRM_BTN'), { acceptDialog: 'yes' })
+    } catch (error) {
+      noAcceptError = error.message
+    }
+    check('a non-boolean acceptDialog does not accept', (await manager.evaluate(SESSION, 'window.__npConfirm')) === 1, String(noAcceptError ?? ''))
+
+    await manager.navigate(SESSION, 'about:blank')
+    await manager.evaluate(
+      SESSION,
+      `(() => {
+        document.body.innerHTML = '';
+        const link = document.createElement('a');
+        link.textContent = 'DOWNLOAD_LINK';
+        link.href = 'data:text/plain,webpilot-download-probe';
+        link.download = 'webpilot-probe.txt';
+        link.style.cssText = 'position:fixed;left:40px;top:40px';
+        document.body.append(link);
+        return 'ok';
+      })()`,
+    )
+    const downloadSnap = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 20 })
+    const downloadRef = downloadSnap.elements.find((element) => element.label === 'DOWNLOAD_LINK')?.index
+    const downloadClick = await manager.click(SESSION, downloadRef)
+    check('a click that starts a download reports it', Array.isArray(downloadClick.downloads) && downloadClick.downloads.length === 1, JSON.stringify(downloadClick))
+    let download = downloadClick.downloads?.[0] ?? {}
+    for (let attempt = 0; attempt < 50 && download.state !== 'completed'; attempt += 1) {
+      await sleep(100)
+      const status = await manager.status(SESSION)
+      download = (status.downloads ?? []).find((entry) => entry.filename === 'webpilot-probe.txt') ?? download
+    }
+    check(
+      'the download completes to a real file with the expected bytes',
+      download.state === 'completed'
+        && typeof download.path === 'string'
+        && existsSync(download.path)
+        && (await readFile(download.path, 'utf8')).includes('webpilot-download-probe'),
+      JSON.stringify(download),
+    )
+
+    await manager.navigate(SESSION, 'about:blank')
+    await manager.evaluate(
+      SESSION,
+      `(() => {
+        document.body.innerHTML = '';
+        window.__npPopup = null;
+        const button = document.createElement('button');
+        button.textContent = 'OPEN_POPUP';
+        button.style.cssText = 'position:fixed;left:40px;top:40px';
+        button.addEventListener('click', () => {
+          const popup = window.open('about:blank', 'webpilot-popup');
+          if (!popup) return;
+          window.__npPopup = popup;
+          // 事件处理器写成页面自己的 inline handler（在 popup 的 realm 里执行）：
+          // 从 opener 的 realm 给 popup 加监听再跨 realm 读计数是不可靠的写法。
+          popup.document.body.innerHTML = '<button id="popup-btn" style="position:absolute;left:10px;top:10px" onclick="location.hash=\\'hit\\'">POPUP_BTN</button>';
+        });
+        document.body.append(button);
+        return 'ok';
+      })()`,
+    )
+    const popupSnap = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 20 })
+    const popupTrigger = popupSnap.elements.find((element) => element.label === 'OPEN_POPUP')?.index
+    const popupClick = await manager.click(SESSION, popupTrigger)
+    check('a click that opens a tab reports it', Array.isArray(popupClick.newTabs) && popupClick.newTabs.length === 1, JSON.stringify(popupClick))
+    await sleep(300)
+    const tabList = await manager.listTabs(SESSION)
+    check(
+      'webpilot_tabs lists the opened tab next to the current one',
+      tabList.tabs?.length === 1 && tabList.current?.targetId !== tabList.tabs[0].targetId,
+      JSON.stringify(tabList),
+    )
+    const popupTarget = tabList.tabs?.[0]?.targetId
+    await manager.useTab(SESSION, popupTarget)
+    const popupView = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 20 })
+    const popupButton = popupView.elements.find((element) => element.label === 'POPUP_BTN')?.index
+    check('use_tab makes the opened tab the session page', Number.isInteger(popupButton), JSON.stringify(popupView.elements.map((element) => element.label)))
+    await manager.click(SESSION, popupButton)
+    check('the switched tab is clickable', (await manager.evaluate(SESSION, 'location.hash')) === '#hit', String(await manager.evaluate(SESSION, 'location.href')))
 
     // Handover fixture: an expired QR with a refresh control, plus a login CTA
     // so loginState has something to report before the "human" logs in. It runs
