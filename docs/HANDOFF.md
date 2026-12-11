@@ -433,3 +433,50 @@ TZ=Asia/Shanghai node e2e/address-bar.mjs
 
 - wheel 兜底对「只认 wheel 且横向滚动」的容器是尽力而为（一步 900px 上限）。
 - 兜底会多花约 100–300ms（几次 wheel + CDP 调用），只在首次定位失败时发生。
+
+## 14. 追加（2026-12-11 夜）：跨域 iframe（OOPIF）纳入元素清单（1.8.0）
+
+### 14.1 为什么
+
+1.5.0 起同源 iframe 与 shadow DOM 已经进了清单，但跨域 iframe 只能「上报盲区」。而真实
+页面里跨域嵌入恰恰是最常见的一种（支付、第三方登录、嵌入式编辑器）。
+
+### 14.2 探针先确认的三件事
+
+1. 页面会话上 `Target.setAutoAttach {autoAttach, flatten}` 能拿到跨域 iframe 的
+   `Target.attachedToTarget`，`targetInfo.targetId` 与子帧 `frameId` 相同。
+2. 父页面的 `Page.getFrameTree` **不列** OOPIF 子帧；但父会话的
+   `DOM.getFrameOwner {frameId}` 能拿到宿主 `<iframe>` 的 backendNodeId，
+   `DOM.resolveNode` + `Runtime.callFunctionOn` 就能读它的 rect（顶层偏移）。
+3. 在**页面会话**上按顶层坐标派发 `Input.dispatchMouseEvent`，事件会被浏览器路由进子帧
+   （注入到子帧的按钮实测被点中）；在子会话上按子帧局部坐标派发同样有效。
+
+### 14.3 改了什么（`lib/browser.js`）
+
+- `installPage()`：`Target.setAutoAttach` + `Target.attachedToTarget` 登记
+  `frames`（键 `${sessionId}:${frameId}`），`Target.detachedFromTarget` 清理；
+  关闭 tab / 停止浏览器时一起清。
+- `frameCollectorExpr()`：在子会话里跑同一套页内引用表，递归自己的文档 + shadow +
+  同源子帧，返回元素与 nextRef；`collectFrameElements()` 合并进快照、把 ref 记进
+  `refHomes`（ref → frameId），box 加上宿主 iframe 的偏移，`frames.indexed` 计数、
+  从 `unreadable` 里扣掉。
+- `locate()`：ref 有 frame 归属就走 `locateInFrame()`——子会话里滚动 + 局部命中测试，
+  `frameTopTest()` 在父页面把局部坐标换算成顶层坐标，并用 `elementFromPoint` 确认命中的
+  是宿主 iframe（否则报遮挡）；最终坐标交给页面会话派发。
+- 渲染：跨域帧的元素行带 `(帧 xxxxxxxx)`。
+- `readFieldValue()`：ref 有帧归属时切到子会话读字段，`type` 的读回不再永远是 null。
+
+### 14.4 验证
+
+- 真机探针：targetId==frameId、`DOM.getFrameOwner` 拿到宿主 rect、顶层坐标点击命中子帧。
+- `backend-smoke` 160/160：双回环站（127.0.0.1 / 127.0.0.2）造真 OOPIF——子会话登记、
+  元素可读、box 在 iframe 区域内、点击后子帧按钮文案变 CLICKED、跨域输入框输入后读回
+  真实值、无 target 的跨域帧（data: URL）仍上报 unreadable。
+- 单测 24/24。
+
+### 14.5 剩下的
+
+- 只处理「有独立 target 的」跨域帧；`data:`/`srcdoc` 一类没有独立 target 的仍按盲区上报。
+- OOPIF 里再嵌 OOPIF（两层以上）没有递归登记子会话；目前只取第一层。
+- 跨域帧里的元素没有进 `clickText` 的候选（按文字点只扫主文档 + 同源帧），要精确点请用
+  ref。这是下一步可以补的。

@@ -3,6 +3,32 @@
 本文件记录 dsh-webpilot 对外可见的变化。`1.2.0` 及更早的提交历史见 `git log`。
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.8.0] — 2026-12-11
+
+### 新增
+
+- **跨域 iframe（OOPIF）纳入元素清单**：每个页面 tab 开 `Target.setAutoAttach`，子帧到来
+  时自动登记成独立 CDP 会话；快照会读它自己的 DOM，把元素 ref 归属记到 frameId，并把 box
+  换算到顶层坐标。点击仍按顶层坐标在页面会话上派发（浏览器的 hit-test 会把事件路由进子
+  帧），跨域帧里的按钮/链接现在既能读也能点。
+- 快照的 `frames` 增加 `indexed`：被索引的跨域帧不再计入 `unreadable`；没有独立 target
+  的帧（例如 `data:` URL）仍然明确上报为盲区。
+- 渲染里跨域帧的元素行带 `(帧 xxxxxxxx)`，模型知道控件来自哪个子帧。
+
+### 变更
+
+- `Target.detachedFromTarget` 会清理帧登记；帧被摘掉或帧内导航后，旧 ref 报 stale。
+- `installPage()` 同时给页面会话装 auto-attach（新建 tab 与接管 tab 都生效）。
+- `type` 的字段读回也走子会话：跨域帧里输入后能拿到真实值，不会因为读回是 null 而误报
+  「没打进去」。
+
+### 测试
+
+- 单测 24 条（新增跨域帧元素标记）；
+  `backend-smoke` **160** 条，用 127.0.0.1 / 127.0.0.2 两个回环站造真 OOPIF：子会话登记、
+  元素可读且 box 在顶层坐标、点击落在子帧并触发子帧按钮、跨域输入框读回真实值、
+  无 target 的跨域帧仍上报。
+
 ## [1.7.0] — 2026-12-11
 
 ### 新增

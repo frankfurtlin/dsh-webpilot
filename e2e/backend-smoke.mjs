@@ -17,6 +17,7 @@
  */
 
 import { existsSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -810,6 +811,69 @@ async function main() {
       Number.isFinite(farClick.y) && farClick.y >= 0 && farClick.y <= 800,
       JSON.stringify(farClick.box ?? farClick),
     )
+
+    // ------------------------------------------ cross-origin iframe (OOPIF)
+    // Two loopback addresses are two sites, so Chrome puts the frame in its own
+    // process: the parent document cannot read it, and the plugin must talk to
+    // the frame's own CDP session while still clicking in top-page coordinates.
+    const startServer = (host, html) => new Promise((resolve) => {
+      const server = createServer((req, res) => {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        res.end(html)
+      })
+      server.listen(0, host, () => resolve(server))
+    })
+    const childServer = await startServer(
+      '127.0.0.2',
+      '<!doctype html><button id="oopif-btn" style="position:absolute;left:10px;top:10px;width:200px;height:40px">OOPIF_BTN</button><input id="oopif-input" style="position:absolute;left:10px;top:80px;width:260px;height:32px"><script>document.getElementById("oopif-btn").addEventListener("click", function () { this.textContent = "CLICKED" })</script>',
+    )
+    const childPort = childServer.address().port
+    const parentServer = await startServer(
+      '127.0.0.1',
+      `<!doctype html><iframe id="oopif" style="position:absolute;left:100px;top:100px;width:600px;height:400px;border:0" src="http://127.0.0.2:${childPort}/child"></iframe>`,
+    )
+    const parentPort = parentServer.address().port
+    await manager.navigate(SESSION, `http://127.0.0.1:${parentPort}/`)
+    let oopifAttached = false
+    for (let attempt = 0; attempt < 40 && !oopifAttached; attempt += 1) {
+      oopifAttached = [...manager.frames.keys()].some((key) => key.startsWith(`${SESSION}:`))
+      if (!oopifAttached) await sleep(100)
+    }
+    check('the cross-origin frame gets its own CDP session', oopifAttached)
+    const oopifSnap = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 20 })
+    const oopifButton = oopifSnap.elements.find((element) => element.label === 'OOPIF_BTN')
+    check(
+      'a cross-origin iframe contributes clickable elements',
+      Number.isInteger(oopifButton?.index) && typeof oopifButton?.frame === 'string',
+      JSON.stringify(oopifSnap.elements.map((element) => [element.index, element.label, element.frame])),
+    )
+    check(
+      'an indexed cross-origin frame stops being reported as unreadable',
+      Number(oopifSnap.frames?.indexed ?? 0) >= 1 && Number(oopifSnap.frames?.unreadable ?? 0) === 0,
+      JSON.stringify(oopifSnap.frames),
+    )
+    const oopifClick = await manager.click(SESSION, oopifButton.index)
+    check(
+      'a click reaches a control inside a cross-origin iframe',
+      oopifClick.found === true && Number.isFinite(oopifClick.x) && oopifClick.x > 100,
+      JSON.stringify(oopifClick),
+    )
+    await sleep(300)
+    const afterOopif = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 20 })
+    check(
+      'the cross-origin control acted on the click',
+      afterOopif.elements.some((element) => element.label === 'CLICKED'),
+      JSON.stringify(afterOopif.elements.map((element) => element.label)),
+    )
+    const oopifInput = afterOopif.elements.find((element) => element.tag === 'input' && typeof element.frame === 'string')
+    const oopifTyped = await manager.type(SESSION, oopifInput.index, 'oopif text')
+    check(
+      'typing into a cross-origin field reads the value back',
+      oopifTyped.value === 'oopif text' && oopifTyped.changed === true,
+      JSON.stringify({ value: oopifTyped.value, changed: oopifTyped.changed }),
+    )
+    parentServer.close()
+    childServer.close()
 
     // --------------------------------------------- dialogs / downloads / tabs
     // Receipts: things an action causes outside the page itself. A confirm used

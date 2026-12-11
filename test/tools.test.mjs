@@ -55,6 +55,11 @@ test('an element line carries ref, tag, type, label, value and state', () => {
   assert.match(text, /  \[13\] <button> "Delete" \(disabled\)/)
 })
 
+test('an element inside a cross-origin frame is marked with its frame', () => {
+  const text = formatSnapshot({ total: 1, elements: [element({ index: 6, label: 'Pay', frame: 'A1B2C3D4' })] })
+  assert.match(text, /\[6\] <button> "Pay" \(帧 A1B2C3D4\)/)
+})
+
 test('a long link is shortened but still identifiable', () => {
   const href = `https://shop.test/${'x'.repeat(120)}`
   const text = formatSnapshot({ total: 1, elements: [element({ index: 3, tag: 'a', label: 'Docs', href })] })
