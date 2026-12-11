@@ -3,6 +3,21 @@
 本文件记录 dsh-webpilot 对外可见的变化。`1.2.0` 及更早的提交历史见 `git log`。
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.7.0] — 2026-12-11
+
+### 新增
+
+- **滚动兜底**：站点改写 `Element.prototype.scrollIntoView`（平滑滚动、虚拟列表）时，
+  页面里的滚动会变成空操作。现在动作前定位若发现元素仍不在视口内，会先用可信 wheel
+  事件分几步滚过去，再退到 CDP `DOM.scrollIntoViewIfNeeded`（绕开被改写的 API），
+  最后才报「点不了」。错误文案也点明是「页面自己的滚动被改写，wheel 与 CDP 兜底都没
+  把它带进视口」。
+
+### 测试
+
+- `backend-smoke` 154 条，新增：把 `scrollIntoView` 改成空函数后，仍在首屏外的按钮
+  能被兜底滚进视口并点中（改前会报「滚动之后仍然不在视口内」）。
+
 ## [1.6.0] — 2026-12-11
 
 ### 新增

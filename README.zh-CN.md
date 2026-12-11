@@ -4,7 +4,7 @@
 
 **把浏览器搬进 DSH 宿主：每个会话一个标签页，AI 用 `webpilot_*` 工具操作，你在右侧栏实时看着并随时接手。**
 
-[![Version](https://img.shields.io/badge/version-1.6.0-blue)](package.json)
+[![Version](https://img.shields.io/badge/version-1.7.0-blue)](package.json)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 [English](README.md) · **简体中文**
@@ -25,6 +25,7 @@ dsh-webpilot 在 DSH 宿主里常驻一个 Chrome，每个会话在其中拥有�
   其中四个是这轮实战踩坑后补的：
 
   - `snapshot` 现在**给整页元素编号**，只按窗口返回（`offset` / `maxElements` / `includeClickables`）。之前 60 多个开关的长表单会把提交按钮挤到 80 号之外，直接失去编号；portal 渲染的下拉菜单是无 role 的 `<div>`，也需要 `includeClickables` 才抓得到。
+  - 站点改写 `Element.prototype.scrollIntoView`（平滑滚动、虚拟列表）时，页面内滚动是空操作。现在点击会先用可信 wheel 分步滚、再退到 CDP `DOM.scrollIntoViewIfNeeded`，最后才报「到不了」。
   - `snapshot` 看的**不止顶层文档**：同源 iframe（含嵌套）和 open shadow root 会递归遍历，嵌在 frame 里的支付/编辑器控件和主文档一样有编号、一样能点；元素 `box` 统一换算到最外层文档坐标（`look` 的编号框就画在这套坐标上）。跨域 iframe 读不到，所以**明说**而不是丢掉——返回 `frames: {readable, unreadable, crossOrigin[]}`，并在正文里提示用 `webpilot_screenshot` 或直接 navigate 到它的 `src`。
   - 编号是**稳定引用（ref），不是数组下标**：同一个号永远指同一个元素，重新快照、`look`、页面重渲染都不会把它挪到别的元素上；号发出去就不再发给第二个元素。引用存在**页内弱引用表**（`window.__webpilotRefs`）里，不往被访问页面写任何属性——站点 DOM 不被污染，`cloneNode` 也复制不走编号。元素真的被换掉/移出文档时报 `元素 #7 已失效（stale ref）`，而不是悄悄点中"现在排在第 7 位"的那个；按文字点也一样，多个元素同时匹配时直接列出候选编号并拒绝执行。页面上可交互元素超过编号上限（800）时，快照会报真实 `total` 与 `capped`，不会让模型把上限当成整页。
   - `type` 支持 `replace: true`，先清空再输入。否则 `Input.insertText` 是追加，改值会变成「旧值新值」拼在一起。

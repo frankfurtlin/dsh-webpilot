@@ -406,3 +406,30 @@ TZ=Asia/Shanghai node e2e/address-bar.mjs
   需要保留历史的话可以在后续版本改成 `allowAndName` + 回执里映射原文件名。
 - 新 tab 只认「页面自己开的」；用户手动开的 tab 不属于任何会话（这是产品边界）。
 - OOPIF 跨域 iframe 仍未打通（见 §11.4）。
+
+## 13. 追加（2026-12-11 夜）：滚动兜底（1.7.0）
+
+### 13.1 为什么
+
+`locate()` 一直用页面里的 `scrollIntoView` 把目标带到中间。站点自己改写这个方法
+（平滑滚动、虚拟列表、滚动容器代理）时它就是空操作，随后报「滚动之后仍然不在视口内」——
+错误信息没错，但模型会一直滚下去。
+
+### 13.2 改了什么
+
+- `locateOnce()`：一次定位（滚动 + 逐层命中测试），失效编号在这里抛。
+- `locate()`：只有「点不了的原因全是 offscreen」时才进兜底；兜底后重试一次。
+- `scrollFallback()`：按元素顶层坐标相对视口中心的距离，用可信 wheel 分 1–3 步滚
+  （点取在视口内、clamp 到元素方向），再用 `DOM.scrollIntoViewIfNeeded`（需要
+  RemoteObject：`elementObjectId()` 从页内引用表取）兜一次。
+- 错误文案补一句「页面自己的滚动被改写，wheel 与 CDP 兜底都没能把它带进视口」。
+
+### 13.3 验证
+
+- `backend-smoke` 154/154：把 `Element.prototype.scrollIntoView` 换成空函数、按钮放在
+  首屏下方 4000px，点击仍成功且最终坐标在视口内。
+
+### 13.4 剩下的
+
+- wheel 兜底对「只认 wheel 且横向滚动」的容器是尽力而为（一步 900px 上限）。
+- 兜底会多花约 100–300ms（几次 wheel + CDP 调用），只在首次定位失败时发生。

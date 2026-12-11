@@ -776,6 +776,41 @@ async function main() {
       JSON.stringify(frameTextClick),
     )
 
+    // A site that replaces Element.prototype.scrollIntoView makes the page-side
+    // scroll a no-op; the click must still reach an element below the fold via
+    // the trusted-wheel + DOM.scrollIntoViewIfNeeded fallback.
+    await manager.navigate(SESSION, 'about:blank')
+    await manager.evaluate(
+      SESSION,
+      `(() => {
+        document.body.style.margin = '0';
+        Element.prototype.scrollIntoView = function () { /* site-patched no-op */ };
+        window.__npScrollHits = 0;
+        const spacer = document.createElement('div');
+        spacer.style.cssText = 'height:4000px';
+        document.body.append(spacer);
+        const button = document.createElement('button');
+        button.textContent = 'FAR_BUTTON';
+        button.style.cssText = 'display:block;margin-left:40px;width:160px;height:32px';
+        button.addEventListener('click', () => { window.__npScrollHits += 1 });
+        document.body.append(button);
+        return 'ok';
+      })()`,
+    )
+    const farSnap = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 20 })
+    const farRef = farSnap.elements.find((element) => element.label === 'FAR_BUTTON')?.index
+    const farClick = await manager.click(SESSION, farRef)
+    check(
+      'a patched scrollIntoView is compensated by the wheel/CDP fallback',
+      (await manager.evaluate(SESSION, 'window.__npScrollHits')) === 1,
+      JSON.stringify(farClick),
+    )
+    check(
+      'the fallback leaves the element inside the viewport',
+      Number.isFinite(farClick.y) && farClick.y >= 0 && farClick.y <= 800,
+      JSON.stringify(farClick.box ?? farClick),
+    )
+
     // --------------------------------------------- dialogs / downloads / tabs
     // Receipts: things an action causes outside the page itself. A confirm used
     // to be dismissed blindly (so "delete" never worked); a download went to
