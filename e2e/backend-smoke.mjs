@@ -107,6 +107,7 @@ async function main() {
       startUrl: 'about:blank',
       snapshotMaxChars: 4000,
       maxElements: 60,
+      downloadsDir: join(profileDir, 'downloads'),
       idleShutdownMinutes: 0,
       effectLeadMs: LEAD_MS,
       effects: true,
@@ -723,7 +724,7 @@ async function main() {
         const cross = document.createElement('iframe');
         cross.id = 'cross-frame';
         cross.style.cssText = 'position:fixed;left:420px;top:200px;width:200px;height:80px';
-        cross.src = 'data:text/html,<button>CROSS_BTN</button>';
+        cross.src = 'data:text/html,<button id="cross">CROSS_BTN</button><script>document.getElementById("cross").addEventListener("click", function () { this.textContent = "CROSS_CLICKED" })</script>';
         document.body.append(cross);
         return 'ok';
       })()`,
@@ -737,7 +738,11 @@ async function main() {
       if (!nestedReady) await sleep(100)
     }
     check('the nested iframe fixture loaded', nestedReady)
-    const frameSnap = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 40 })
+    let frameSnap = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 40 })
+    for (let attempt = 0; attempt < 20 && !frameSnap.elements.some((element) => element.label === 'CROSS_BTN'); attempt += 1) {
+      await sleep(100)
+      frameSnap = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 40 })
+    }
     const frameRef = (label) => frameSnap.elements.find((element) => element.label === label)?.index
     const shadowRef = frameRef('SHADOW_BTN')
     const sameRef = frameRef('FRAME_BTN')
@@ -753,10 +758,11 @@ async function main() {
       sameBox !== undefined && sameBox.x >= 420 && sameBox.y >= 40,
       JSON.stringify(sameBox),
     )
+    const crossButton = frameSnap.elements.find((element) => element.label === 'CROSS_BTN')
     check(
-      'the unreadable cross-origin frame is reported, not dropped',
-      frameSnap.frames?.unreadable >= 1 && String(frameSnap.frames?.crossOrigin?.[0] ?? '').startsWith('data:'),
-      JSON.stringify(frameSnap.frames),
+      'a data: URL frame is indexed through an isolated world',
+      Number.isInteger(crossButton?.index) && typeof crossButton?.frame === 'string' && Number(frameSnap.frames?.unreadable ?? 0) === 0,
+      JSON.stringify({ frames: frameSnap.frames, labels: frameSnap.elements.map((element) => element.label) }),
     )
 
     await manager.click(SESSION, shadowRef)
@@ -766,6 +772,13 @@ async function main() {
     check('the shadow-root button received the click', npHits.shadow === 1, JSON.stringify(npHits))
     check('the iframe button received the click through top-page coordinates', npHits.frame === 1, JSON.stringify(npHits))
     check('the nested iframe button received the click', npHits.nested === 1, JSON.stringify(npHits))
+    await manager.click(SESSION, crossButton.index)
+    const afterCross = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 40 })
+    check(
+      'a control inside a data: URL frame acts on the click',
+      afterCross.elements.some((element) => element.label === 'CROSS_CLICKED'),
+      JSON.stringify(afterCross.elements.map((element) => element.label)),
+    )
 
     // clickText walks the same registry, so a label inside a same-origin frame is
     // reachable by text as well.
@@ -878,6 +891,46 @@ async function main() {
       oopifTyped.value === 'oopif text' && oopifTyped.changed === true,
       JSON.stringify({ value: oopifTyped.value, changed: oopifTyped.changed }),
     )
+    // Nested OOPIF: 127.0.0.1 -> 127.0.0.2 -> 127.0.0.3 is two frames deep.
+    const deepServer = await startServer(
+      '127.0.0.3',
+      '<!doctype html><button id="deep" style="position:absolute;left:10px;top:10px;width:200px;height:40px">DEEP_BTN</button><script>document.getElementById("deep").addEventListener("click", function () { this.textContent = "DEEP_CLICKED" })</script>',
+    )
+    const midServer = await startServer(
+      '127.0.0.2',
+      `<!doctype html><iframe style="position:absolute;left:20px;top:20px;width:300px;height:200px;border:0" src="http://127.0.0.3:${deepServer.address().port}/deep"></iframe>`,
+    )
+    const outerServer = await startServer(
+      '127.0.0.1',
+      `<!doctype html><iframe style="position:absolute;left:100px;top:100px;width:600px;height:400px;border:0" src="http://127.0.0.2:${midServer.address().port}/mid"></iframe>`,
+    )
+    await manager.navigate(SESSION, `http://127.0.0.1:${outerServer.address().port}/`)
+    let deepButton
+    for (let attempt = 0; attempt < 50 && deepButton === undefined; attempt += 1) {
+      const deepSnap = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 20 })
+      deepButton = deepSnap.elements.find((element) => element.label === 'DEEP_BTN')
+      if (deepButton === undefined) await sleep(100)
+    }
+    check(
+      'a frame two levels deep is indexed at its composed position',
+      Number.isInteger(deepButton?.index) && deepButton.box?.x === 130 && deepButton.box?.y === 130,
+      JSON.stringify(deepButton),
+    )
+    const deepClick = await manager.click(SESSION, deepButton.index)
+    check('a click reaches a frame two levels deep', deepClick.found === true, JSON.stringify(deepClick))
+    await sleep(300)
+    const afterDeep = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 20 })
+    check(
+      'the deepest control acted on the click',
+      afterDeep.elements.some((element) => element.label === 'DEEP_CLICKED'),
+      JSON.stringify(afterDeep.elements.map((element) => element.label)),
+    )
+    const deepText = await manager.clickText(SESSION, 'DEEP_CLICKED')
+    check('clickText finds a control two levels deep', deepText.index === deepButton.index, JSON.stringify(deepText))
+    outerServer.close()
+    midServer.close()
+    deepServer.close()
+
     parentServer.close()
     childServer.close()
 
@@ -970,6 +1023,24 @@ async function main() {
         && existsSync(download.path)
         && (await readFile(download.path, 'utf8')).includes('webpilot-download-probe'),
       JSON.stringify(download),
+    )
+    // A second download with the same suggested name must not overwrite the first.
+    await manager.click(SESSION, downloadRef)
+    let duplicate = {}
+    for (let attempt = 0; attempt < 50 && duplicate.state !== 'completed'; attempt += 1) {
+      await sleep(100)
+      const status = await manager.status(SESSION)
+      duplicate = (status.downloads ?? []).find((entry) => entry.state === 'completed' && entry.path !== download.path) ?? duplicate
+    }
+    check(
+      'a duplicate download gets its own file instead of overwriting',
+      duplicate.state === 'completed'
+        && duplicate.path !== download.path
+        && String(duplicate.path).endsWith('.txt')
+        && String(duplicate.path).includes('(')
+        && existsSync(duplicate.path)
+        && (await readFile(duplicate.path, 'utf8')).includes('webpilot-download-probe'),
+      JSON.stringify(duplicate),
     )
 
     await manager.navigate(SESSION, 'about:blank')

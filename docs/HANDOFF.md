@@ -498,3 +498,37 @@ TZ=Asia/Shanghai node e2e/address-bar.mjs
 
 - `backend-smoke` 161/161：跨域 iframe 里的按钮（点过之后文案变成 CLICKED）能被
   `clickText('CLICKED')` 找到，且返回的 ref 与快照里那个子帧元素一致。
+
+## 16. 追加（2026-12-11 夜）：嵌套帧、进程内跨域帧、下载去重（1.10.0）
+
+### 16.1 嵌套 OOPIF
+
+- 每个帧会话也装 `Target.setAutoAttach`；`registerFrameSession()` 递归登记，`parentFrameId`
+  用「父会话自己的 frameId」（页面层为 undefined）。
+- `frameTopOffset()` 沿父链累加 `DOM.getFrameOwner` 的 rect；`frameHitTest()` 沿父链逐层
+  `elementFromPoint`，每一层都确认命中的是下一层宿主 iframe，任一层被盖住就报遮挡。
+- 验证：三层站点（127.0.0.1/127.0.0.2/127.0.0.3），最深按钮 box 正好 (130,130)，点击后
+  文案变化，`clickText` 也能找到。
+
+### 16.2 进程内跨域帧（没有独立 target）
+
+- `data:`/opaque 帧与父页面同进程，`contentDocument` 为 null，但没有可 attach 的 target。
+- 探针确认：`Page.getFrameTree` 列得出它，`Page.createIsolatedWorld({frameId})` 拿到的
+  context 里 `Runtime.evaluate` 能读它的 DOM，`DOM.getFrameOwner` 能拿宿主 iframe。
+- 实现：`refreshContextFrames()` 在每次快照前扫帧树，跳过已有 OOPIF 与同源可读帧，其余建
+  隔离世界登记成 `{kind:'context', contextId}`；`frameEvaluate()` 统一「会话 / 隔离世界」
+  两种取数方式，快照、定位、按文字点、字段读回都走它。
+- 结果：`data:` 帧里的按钮能被索引、点击后文案变化，`frames.unreadable` 为 0。
+
+### 16.3 下载去重
+
+- `Browser.setDownloadBehavior` 改 `allowAndName`：Chrome 用 guid 落盘，不存在覆盖。
+- `downloadProgress(completed)` 后 `finalizeDownload()` 把 guid 文件改回建议文件名，
+  重名用 `uniqueFilePath()` 加 ` (n)`（文件名里的 `/`、`\\` 会被替换，不能逃出下载目录）。
+- 单测覆盖去重与路径逃逸；e2e 验证第二次同名下载落成 `... (1).txt` 且内容正确。
+
+### 16.4 验证与剩余
+
+- `npm test` 26/26；`backend-smoke` 167/167；`run-all` 5/5。
+- 仍未做：`frames.unreadable` 现在只在隔离世界创建失败时出现（例如被 `--site-isolation`
+  策略挡住的极端帧）；ref 仍存在页内全局（站点清 `window` 会 stale，已测）。

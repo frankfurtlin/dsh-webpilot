@@ -4,7 +4,7 @@
 
 **把浏览器搬进 DSH 宿主：每个会话一个标签页，AI 用 `webpilot_*` 工具操作，你在右侧栏实时看着并随时接手。**
 
-[![Version](https://img.shields.io/badge/version-1.9.0-blue)](package.json)
+[![Version](https://img.shields.io/badge/version-1.10.0-blue)](package.json)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 [English](README.md) · **简体中文**
@@ -26,7 +26,7 @@ dsh-webpilot 在 DSH 宿主里常驻一个 Chrome，每个会话在其中拥有�
 
   - `snapshot` 现在**给整页元素编号**，只按窗口返回（`offset` / `maxElements` / `includeClickables`）。之前 60 多个开关的长表单会把提交按钮挤到 80 号之外，直接失去编号；portal 渲染的下拉菜单是无 role 的 `<div>`，也需要 `includeClickables` 才抓得到。
   - 站点改写 `Element.prototype.scrollIntoView`（平滑滚动、虚拟列表）时，页面内滚动是空操作。现在点击会先用可信 wheel 分步滚、再退到 CDP `DOM.scrollIntoViewIfNeeded`，最后才报「到不了」。
-  - `snapshot` 看的**不止顶层文档**：同源 iframe（含嵌套）和 open shadow root 会递归遍历，嵌在 frame 里的支付/编辑器控件和主文档一样有编号、一样能点；元素 `box` 统一换算到最外层文档坐标（`look` 的编号框就画在这套坐标上）。有独立 target 的跨域 iframe（真实站点上的常态）**也会被索引**：插件连到子帧自己的 CDP 会话读 DOM，把 box 换算到顶层坐标，点击仍走页面会话的真实输入；`frames.indexed` 记数，被索引的帧不再算盲区。只有没有独立 target 的帧（比如 `data:` URL）仍按盲区上报——`frames: {readable, unreadable, indexed, crossOrigin[]}`，并在正文里提示用 `webpilot_screenshot` 或直接 navigate 到它的 `src`。
+  - `snapshot` 看的**不止顶层文档**：同源 iframe（含嵌套）和 open shadow root 会递归遍历，嵌在 frame 里的支付/编辑器控件和主文档一样有编号、一样能点；元素 `box` 统一换算到最外层文档坐标（`look` 的编号框就画在这套坐标上）。跨域 iframe **也会被索引**：有独立 target 的帧连到自己的 CDP 会话（嵌套的递归登记），没有独立 target 的进程内跨域帧（如 `data:` URL）则通过 `Page.createIsolatedWorld` 隔离世界读取；box 沿父帧链换算到顶层坐标，点击仍走页面会话的真实输入。`frames: {readable, unreadable, indexed, crossOrigin[]}` 只上报确实够不到的帧，不再静默丢掉。
   - 编号是**稳定引用（ref），不是数组下标**：同一个号永远指同一个元素，重新快照、`look`、页面重渲染都不会把它挪到别的元素上；号发出去就不再发给第二个元素。引用存在**页内弱引用表**（`window.__webpilotRefs`）里，不往被访问页面写任何属性——站点 DOM 不被污染，`cloneNode` 也复制不走编号。元素真的被换掉/移出文档时报 `元素 #7 已失效（stale ref）`，而不是悄悄点中"现在排在第 7 位"的那个；按文字点也一样，多个元素同时匹配时直接列出候选编号并拒绝执行。页面上可交互元素超过编号上限（800）时，快照会报真实 `total` 与 `capped`，不会让模型把上限当成整页。
   - `type` 支持 `replace: true`，先清空再输入。否则 `Input.insertText` 是追加，改值会变成「旧值新值」拼在一起。
   - `eval` 在页面里跑一段 JS 并返回 JSON：读 `localStorage`、用已登录会话调站点自己的接口、一次批量做上百个 DOM 操作，都比截图点来点去可靠。它使用页面自身的 origin 与 Cookie。
@@ -191,7 +191,7 @@ node e2e/run-all.mjs         # 串起来跑，写一份 e2e/shots/run-all-*/summ
 验收走的是**隔离 dev 实例**（`DSH_HOME=~/workspace/.dsh-dev`，端口 3090，raw CDP 驱动，无 Playwright），
 永远不会碰线上 3080；步骤与产物说明见 `e2e/README.md`。
 
-本机实测（2026-12-11，1.9.0）：`npm test` **24/24**；`run-all` **5/5 步全 PASS** —— backend 161/161、routes 23/23、auto-reveal 15/15、address-bar 16/16、gui-verify 24/24。
+本机实测（2026-12-11，1.10.0）：`npm test` **26/26**；`run-all` **5/5 步全 PASS** —— backend 167/167、routes 23/23、auto-reveal 15/15、address-bar 16/16、gui-verify 24/24。
 backend 新增的 12 条 ref 断言覆盖：重渲染后编号不变、旧编号仍点中它当初指的元素、失效编号被拒绝且不误点别人、退役编号不复用、克隆节点后编号仍唯一、歧义文字列候选。
 
 早先记录（2026-11-18，1.0.0）：`run-all` **5/5 步全 PASS** —— backend 57/57、routes 23/23、auto-reveal 15/15、address-bar 16/16、gui-verify 24/24；

@@ -6,9 +6,12 @@
  */
 
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 
-import { BrowserManager } from '../lib/browser.js'
+import { BrowserManager, uniqueFilePath } from '../lib/browser.js'
 
 /** A manager with no browser behind it: these tests only touch its bookkeeping. */
 function bareManager() {
@@ -60,4 +63,26 @@ test('another session\'s download and another opener\'s tab are not reported', (
   const extras = manager.takeActionExtras('a', Date.now() - 1_000)
   assert.equal(extras.downloads.length, 0)
   assert.equal(extras.newTabs.length, 0)
+})
+
+test('a duplicate download name gets a numbered sibling', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'webpilot-unique-'))
+  try {
+    await writeFile(join(dir, 'report.txt'), 'first')
+    assert.equal(await uniqueFilePath(dir, 'report.txt'), join(dir, 'report (1).txt'))
+    await writeFile(join(dir, 'report (1).txt'), 'second')
+    assert.equal(await uniqueFilePath(dir, 'report.txt'), join(dir, 'report (2).txt'))
+    assert.equal(await uniqueFilePath(dir, 'notes'), join(dir, 'notes'))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a download name cannot escape its directory', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'webpilot-unique-'))
+  try {
+    assert.equal(await uniqueFilePath(dir, '../../etc/passwd'), join(dir, '.._.._etc_passwd'))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })

@@ -3,6 +3,31 @@
 本文件记录 dsh-webpilot 对外可见的变化。`1.2.0` 及更早的提交历史见 `git log`。
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.10.0] — 2026-12-11
+
+### 新增
+
+- **嵌套跨域帧**：每个 OOPIF 会话也订阅 `Target.setAutoAttach`，帧里再嵌的跨域帧会递归
+  登记；box 与命中测试沿父帧链逐层换算（`frameTopOffset` / `frameHitTest`），两层深的
+  控件也能读、能点、能按文字点。
+- **进程内跨域帧（`data:` 等）用隔离世界索引**：这类帧没有独立 target、同源策略又不让
+  读 DOM。现在用 `Page.createIsolatedWorld` 在它自己的 realm 里跑同一套引用表，
+  `elementFromPoint` 命中测试和输入派发仍走父页面会话；`frames.unreadable` 基本清零，
+  只剩隔离世界都建不出来的极端帧才上报。
+- **下载不再覆盖同名文件**：改用 `allowAndName`（Chrome 用 guid 落盘），完成后由插件改回
+  可读的建议文件名，重名自动加 ` (1)`；回执里 `filename` 是原建议名、`path` 是真实路径。
+
+### 变更
+
+- wheel 兜底从最多 3 步提到 6 步（每步 800px），长页面上先靠 wheel 滚到位再退 CDP。
+
+### 测试
+
+- 单测 26 条（新增下载文件名去重与路径逃逸两条）；
+  `backend-smoke` **167** 条：新增三层站点（127.0.0.1 → 127.0.0.2 → 127.0.0.3）的嵌套
+  OOPIF 索引/点击/按文字点，`data:` 帧经隔离世界索引并被点中，同名下载第二次落成
+  `... (1).txt` 且内容正确。
+
 ## [1.9.0] — 2026-12-11
 
 ### 新增

@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-[![Version](https://img.shields.io/badge/version-1.9.0-blue)](package.json)
+[![Version](https://img.shields.io/badge/version-1.10.0-blue)](package.json)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Platform](https://img.shields.io/badge/DSH-DeepSeek%20Harness-5b5ef7)](https://github.com/frankfurtlin/dsh-pocket)
 
@@ -73,7 +73,7 @@ The agent gets sixteen tools. `status` reports whether the browser is up and whi
 Five of them exist because the plain click-and-type loop is not always enough:
 
 - `snapshot` indexes **the whole page** even though it only prints a window of it, and takes `offset` / `maxElements` / `includeClickables`. A long settings form with sixty switches no longer hides the submit button behind element 80, and role-less clickable `<div>`s (portal dropdowns, custom menus) can be indexed on demand. Links carry their absolute `href`, so a target that only opens behind a tokenised URL can be navigated to directly instead of guessed.
-- `snapshot` sees **the whole page, not just its top document**: same-origin iframes (even nested) and open shadow roots are walked recursively, so a checkout form or editor embedded in a frame is indexed and clickable like the rest of the page; element boxes are reported in top-page coordinates, which is what `look` draws on. A cross-origin frame that has its own target (the usual case on real sites) is **indexed too**: the plugin attaches to the frame's CDP session, reads it there, translates its boxes into top-page coordinates and clicks it with the same parent-session input. Only frames without a separate target (for example a `data:` URL) stay blind spots, and those are named — `frames: {readable, unreadable, indexed, crossOrigin[]}` — instead of silently dropped.
+- `snapshot` sees **the whole page, not just its top document**: same-origin iframes (even nested) and open shadow roots are walked recursively, so a checkout form or editor embedded in a frame is indexed and clickable like the rest of the page; element boxes are reported in top-page coordinates, which is what `look` draws on. Cross-origin frames are **indexed too**: a frame with its own target gets attached to its CDP session (nested frames recursively), while an in-process cross-origin frame such as a `data:` URL is read through a `Page.createIsolatedWorld` context. Either way the boxes are translated into top-page coordinates (along the whole parent chain), and clicks are dispatched with the same parent-session input. `frames: {readable, unreadable, indexed, crossOrigin[]}` reports what could not be reached at all instead of silently dropping it.
 - Element numbers are **stable refs, not positions**, kept in a page-side weak registry (`window.__webpilotRefs`) rather than injected DOM attributes: the visited page's DOM is never modified, `cloneNode` cannot copy a ref, and a number issued by one snapshot still names the same element after a re-render, a second snapshot, or a `look`. If the page really replaced or removed the node, the action fails as a stale ref (`元素 #7 已失效（stale ref）`) instead of silently clicking whatever moved into slot 7. `click` by text is the same: an ambiguous label is refused with the candidate refs listed, so "Save" no longer picks the first of twelve "Save" buttons. A page with more interactive elements than the 800-ref cap reports its true `total` plus `capped`, so the model never mistakes the cap for the whole page.
 - `drag` presses, moves with the button held and releases, with eased intermediate steps — the only shape a slider CAPTCHA (Alibaba, Tencent, Meituan) accepts. Give it page coordinates (`x1,y1 → x2,y2`, usually read off a screenshot) or an element index plus `dx`/`dy`.
 - `wait` replaces guessing `sleep` after an action: it polls for a CSS selector or visible text (default 10s, cap 120s) and returns what matched, or `matched:false` on timeout instead of throwing.
@@ -153,9 +153,9 @@ The installer reads `DSH_PROFILE_DIR` (default `~/.dsh/profiles/web`), `DSH_SERV
 
 Two levels, both dependency-free:
 
-- `npm test` — 24 pure unit tests (`node:test`): address normalization, the stale-ref message, effect-box filtering, the hand-over state machine, and the snapshot text projection. No Chrome, no DSH; this is what CI runs.
+- `npm test` — 26 pure unit tests (`node:test`): address normalization, the stale-ref message, effect-box filtering, the hand-over state machine, and the snapshot text projection. No Chrome, no DSH; this is what CI runs.
 - `TZ=Asia/Shanghai node e2e/backend-smoke.mjs` — the host half against a real Chrome over raw CDP: navigation, effect order, real clicks, drag, wait, `look`, the ref contract (a re-render keeps every ref, a vanished one is refused as stale), and the `ask_human` hand-over.
-- `TZ=Asia/Shanghai node e2e/run-all.mjs` — the five-step acceptance on an isolated dev instance (`:3090`, `DSH_HOME=~/workspace/.dsh-dev`, never production): host smoke 161, HTTP routes 23, sidebar auto-reveal 15, address bar 16, and one real agent turn 24 assertions. Prerequisites are in [e2e/README.md](e2e/README.md).
+- `TZ=Asia/Shanghai node e2e/run-all.mjs` — the five-step acceptance on an isolated dev instance (`:3090`, `DSH_HOME=~/workspace/.dsh-dev`, never production): host smoke 167, HTTP routes 23, sidebar auto-reveal 15, address bar 16, and one real agent turn 24 assertions. Prerequisites are in [e2e/README.md](e2e/README.md).
 
 ## Docs
 
