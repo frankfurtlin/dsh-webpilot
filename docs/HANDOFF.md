@@ -524,7 +524,7 @@ TZ=Asia/Shanghai node e2e/address-bar.mjs
 
 - `Browser.setDownloadBehavior` 改 `allowAndName`：Chrome 用 guid 落盘，不存在覆盖。
 - `downloadProgress(completed)` 后 `finalizeDownload()` 把 guid 文件改回建议文件名，
-  重名用 `uniqueFilePath()` 加 ` (n)`（文件名里的 `/`、`\\` 会被替换，不能逃出下载目录）。
+  重名用 `uniqueFilePath()` 加 ` (n)`（文件名里的 `/`、`\` 会被替换，不能逃出下载目录）。
 - 单测覆盖去重与路径逃逸；e2e 验证第二次同名下载落成 `... (1).txt` 且内容正确。
 
 ### 16.4 验证与剩余
