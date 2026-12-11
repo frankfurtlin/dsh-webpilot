@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-[![Version](https://img.shields.io/badge/version-1.0.0-blue)](package.json)
+[![Version](https://img.shields.io/badge/version-1.3.0-blue)](package.json)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Platform](https://img.shields.io/badge/DSH-DeepSeek%20Harness-5b5ef7)](https://github.com/frankfurtlin/dsh-pocket)
 
@@ -73,6 +73,7 @@ The agent gets fourteen tools. `status` reports whether the browser is up and wh
 Five of them exist because the plain click-and-type loop is not always enough:
 
 - `snapshot` indexes **the whole page** even though it only prints a window of it, and takes `offset` / `maxElements` / `includeClickables`. A long settings form with sixty switches no longer hides the submit button behind element 80, and role-less clickable `<div>`s (portal dropdowns, custom menus) can be indexed on demand. Links carry their absolute `href`, so a target that only opens behind a tokenised URL can be navigated to directly instead of guessed.
+- Element numbers are **stable refs, not positions**. A number issued by one snapshot still names the same element after a re-render, a second snapshot, or a `look` — numbers are never handed to a second element. If the page really replaced the node, the action fails as a stale ref (`元素 #7 已失效（stale ref）`) instead of silently clicking whatever moved into slot 7. `click` by text is the same: an ambiguous label is refused with the candidate refs listed, so "Save" no longer picks the first of twelve "Save" buttons.
 - `drag` presses, moves with the button held and releases, with eased intermediate steps — the only shape a slider CAPTCHA (Alibaba, Tencent, Meituan) accepts. Give it page coordinates (`x1,y1 → x2,y2`, usually read off a screenshot) or an element index plus `dx`/`dy`.
 - `wait` replaces guessing `sleep` after an action: it polls for a CSS selector or visible text (default 10s, cap 120s) and returns what matched, or `matched:false` on timeout instead of throwing.
 - `type` accepts `replace: true`, which clears the field first. Without it `Input.insertText` appends, so re-entering a corrected value silently produces "oldvalue newvalue".
@@ -102,6 +103,7 @@ Override fields in the profile's patch layer. `config` replaces the whole key; i
     mode: headless              # auto | headed | headless
     viewport: 1440x900          # page viewport, also the effect coordinate space
     idleShutdownMinutes: 30     # stop Chrome after N idle minutes; 0 = never
+    maxTabs: 16                 # cap on open session tabs, LRU eviction; 0 = no cap
     effects: true               # false = the host stops emitting fx events
     effectLeadMs: 260           # time reserved for the animation before the action lands
     lazyTools: false            # true = publish the tools only after the browser-use skill gate
@@ -125,6 +127,7 @@ The fields below are the ones worth knowing. The full list is `DEFAULT_CONFIG` i
 | `screencastQuality` / `screencastMaxWidth` | `60` / `1440` | Panel picture quality and stream width |
 | `askHumanTimeoutSeconds` | `600` | Default budget for `webpilot_ask_human` |
 | `idleShutdownMinutes` | `10` | Stop Chrome after N idle minutes; 0 keeps it alive |
+| `maxTabs` | `16` | Cap on open session tabs. When a new session needs a tab and the cap is reached, the least recently used tab is closed and reopened at its last URL on the session's next call. `0` = no cap |
 | `autoStart` / `startTimeoutMs` | `false` / `20000` | Start with the host; wait for the DevTools endpoint |
 | `effects` / `effectLeadMs` / `lazyTools` | `true` / `260` / `false` | Panel effects, their lead time, tool gating |
 | `evalPolicy` | `ask` | `ask` = a person approves the first `webpilot_eval` in a session; `allow` = never ask; `deny` = the tool always refuses |
@@ -140,8 +143,17 @@ The installer reads `DSH_PROFILE_DIR` (default `~/.dsh/profiles/web`), `DSH_SERV
 - It cannot pass a silent bot wall. A person can solve an interactive challenge in the panel, but a managed challenge that never shows a human-solvable step is a hard stop (for example `zh.minecraft.wiki`), and the plugin reports it instead of pretending.
 - It does not isolate identities. Sessions are isolated by page state, not by login: all sessions share one profile and therefore one set of logins. That is the product, and also its main risk.
 - It does not keep the browser running forever. Chrome stops after `idleShutdownMinutes` (default 10) and open tabs go with it; the profile and logins stay.
+- It does not keep every tab open. Open tabs are capped by `maxTabs` (default 16); the least recently used one is closed when a new session needs a tab, and it comes back at its last URL. Without a cap the count only rises — one host reached ~340 tabs / 330 Chrome processes and swapped itself into a load average of 204.
 - It cannot see a long page at once. `snapshot` truncates text (4000 characters by default) and lists at most 80 elements, so long pages need scrolling or a second snapshot.
 - It cannot inject tools into old sessions. Tools are published per session; sessions created before installation may not see `webpilot_*` until they are restarted.
+
+## Tests
+
+Two levels, both dependency-free:
+
+- `npm test` — the pure unit tests (`node:test`): address normalization, the stale-ref message, effect-box filtering, the hand-over state machine, and the snapshot text projection. No Chrome, no DSH; this is what CI runs.
+- `TZ=Asia/Shanghai node e2e/backend-smoke.mjs` — the host half against a real Chrome over raw CDP: navigation, effect order, real clicks, drag, wait, `look`, the ref contract (a re-render keeps every ref, a vanished one is refused as stale), and the `ask_human` hand-over.
+- `TZ=Asia/Shanghai node e2e/run-all.mjs` — the five-step acceptance on an isolated dev instance (`:3090`, `DSH_HOME=~/workspace/.dsh-dev`, never production): host smoke 125, HTTP routes 23, sidebar auto-reveal 15, address bar 16, and one real agent turn 24 assertions. Prerequisites are in [e2e/README.md](e2e/README.md).
 
 ## Docs
 
@@ -153,7 +165,7 @@ The Chinese README is the full reference: [README.zh-CN.md](README.zh-CN.md). Se
 - **安全**: the security model in full.
 - **与上游的关系 / 许可**: what this fork changes and where the code came from.
 
-Design and engineering notes are in [docs/RESEARCH.md](docs/RESEARCH.md), [docs/INTERFACE.md](docs/INTERFACE.md) and [docs/HANDOFF.md](docs/HANDOFF.md); the e2e harness is described in [e2e/README.md](e2e/README.md). To re-run everything: `node e2e/run-all.mjs` (isolated dev instance on port 3090, never touches production), or a single script such as `node e2e/backend-smoke.mjs`.
+Design and engineering notes are in [docs/RESEARCH.md](docs/RESEARCH.md), [docs/INTERFACE.md](docs/INTERFACE.md) and [docs/HANDOFF.md](docs/HANDOFF.md); the e2e harness is described in [e2e/README.md](e2e/README.md), and release notes are in [CHANGELOG.md](CHANGELOG.md). To re-run everything: `node e2e/run-all.mjs` (isolated dev instance on port 3090, never touches production), or a single script such as `node e2e/backend-smoke.mjs`.
 
 ## Contributing
 

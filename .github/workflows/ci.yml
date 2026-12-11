@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   check:
-    name: 语法校验（node --check）
+    name: 语法校验 + 单测
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -27,7 +27,7 @@ jobs:
         with:
           node-version: '24'
 
-      # 本仓 package.json 没有 scripts，也没有 npm 依赖，所以这里直接列 node --check 清单。
+      # 本仓没有 npm 依赖，所以这里直接列 node --check 清单。
       - name: node --check（lib + 安装脚本）
         run: |
           set -euo pipefail
@@ -45,4 +45,7 @@ jobs:
             echo "ok  $f"
           done
 
-      # 说明：本仓没有单测（无 test/ 目录，package.json 也没有 test 脚本），因此不跑 npm test。
+      # 纯逻辑单测（纯函数 + 状态机），不需要 Chrome，也不需要 DSH 运行时。
+      # 浏览器行为（快照/refs/动作断言）由 e2e/backend-smoke.mjs 在真机上验，不进 CI。
+      - name: 单测（node --test）
+        run: npm test

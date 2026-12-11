@@ -6,7 +6,9 @@
  * runtime, no Playwright, no X server. It is the acceptance check for the parts
  * the side panel depends on: a clean UA, nav/read/click/scroll effects emitted
  * in contract order, page-space boxes, screenshots, and a quiet run when
- * `effects:false`.
+ * `effects:false`. It also pins the ref contract: element numbers survive a
+ * re-render, a vanished element reports a stale ref instead of clicking its
+ * neighbour, and an ambiguous text click lists candidates instead of guessing.
  *
  * Run:   node e2e/backend-smoke.mjs
  * Exit:  0 = PASS, 1 = FAIL (every failed check is named on stderr).
@@ -451,6 +453,154 @@ async function main() {
     const navClick = await manager.click(SESSION, navIndex)
     check('click reports a navigation', navClick.navigated === true, JSON.stringify(navClick))
 
+    // ------------------------------------- stable refs / stale refs / ambiguity
+    // A snapshot used to renumber every element from scratch, so a number issued
+    // by an earlier snapshot could silently point at a different element once the
+    // page re-rendered. These checks pin the three behaviours that replace it:
+    // refs are stable and monotonic, a vanished element reports a stale ref, and
+    // an ambiguous text click lists candidates instead of picking the first.
+    await manager.navigate(SESSION, 'about:blank')
+    await manager.evaluate(
+      SESSION,
+      `(() => {
+        document.body.innerHTML = '';
+        window.__refHits = { save: 0, del: 0, dup: 0, inserted: 0, fresh: 0, same: 0 };
+        const add = (id, text, key) => {
+          const button = document.createElement('button');
+          button.id = id;
+          button.textContent = text;
+          button.addEventListener('click', () => { window.__refHits[key] += 1 });
+          document.body.append(button);
+          return button;
+        };
+        add('r-save', 'REF_SAVE', 'save');
+        add('r-del', 'REF_DELETE', 'del');
+        add('r-dup', 'REF_DUPLICATE', 'dup');
+        return 'ok';
+      })()`,
+    )
+    const refHits = async () => JSON.parse(await manager.evaluate(SESSION, 'JSON.stringify(window.__refHits)'))
+    const refFor = (snapshot, label) => snapshot.elements.find((element) => element.label === label)?.index
+
+    const firstRefs = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 200 })
+    const saveRef = refFor(firstRefs, 'REF_SAVE')
+    const deleteRef = refFor(firstRefs, 'REF_DELETE')
+    const duplicateRef = refFor(firstRefs, 'REF_DUPLICATE')
+    check('snapshot numbers elements with integer refs', [saveRef, deleteRef, duplicateRef].every(Number.isInteger), JSON.stringify({ saveRef, deleteRef, duplicateRef }))
+
+    // A re-render puts a brand-new button in front of the three: exactly the
+    // change positional numbering cannot survive.
+    await manager.evaluate(
+      SESSION,
+      `(() => {
+        const inserted = document.createElement('button');
+        inserted.id = 'r-inserted';
+        inserted.textContent = 'REF_INSERTED';
+        inserted.addEventListener('click', () => { window.__refHits.inserted += 1 });
+        document.body.prepend(inserted);
+        return 'ok';
+      })()`,
+    )
+    const secondRefs = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 200 })
+    check(
+      'a re-render keeps every existing ref',
+      refFor(secondRefs, 'REF_SAVE') === saveRef && refFor(secondRefs, 'REF_DELETE') === deleteRef && refFor(secondRefs, 'REF_DUPLICATE') === duplicateRef,
+      JSON.stringify({ before: firstRefs.elements.map((e) => [e.index, e.label]), after: secondRefs.elements.map((e) => [e.index, e.label]) }),
+    )
+    const insertedRef = refFor(secondRefs, 'REF_INSERTED')
+    check(
+      'the new element gets a ref that was never used',
+      Number.isInteger(insertedRef) && !firstRefs.elements.some((element) => element.index === insertedRef),
+      String(insertedRef),
+    )
+
+    // An old ref must still hit the element it was issued for, even though the
+    // order changed and a snapshot ran in between.
+    await manager.click(SESSION, saveRef)
+    const afterReorder = await refHits()
+    check('an old ref still clicks the element it was issued for', afterReorder.save === 1 && afterReorder.inserted === 0 && afterReorder.del === 0 && afterReorder.dup === 0, JSON.stringify(afterReorder))
+
+    // An element that vanished reports a stale ref, and nothing else is clicked.
+    await manager.evaluate(SESSION, "(() => { document.querySelector('#r-del').remove(); return 'ok' })()")
+    await manager.snapshot(SESSION, { maxChars: 0, maxElements: 200 })
+    let staleError = null
+    try {
+      await manager.click(SESSION, deleteRef)
+    } catch (error) {
+      staleError = error.message
+    }
+    const afterStale = await refHits()
+    check('clicking a ref whose element is gone reports a stale ref', /stale|失效/i.test(staleError ?? ''), String(staleError))
+    check('a stale ref clicks nothing at all', afterStale.save === 1 && afterStale.del === 0 && afterStale.dup === 0 && afterStale.inserted === 0, JSON.stringify(afterStale))
+
+    // A retired number is never handed to a different element.
+    await manager.evaluate(
+      SESSION,
+      `(() => {
+        const fresh = document.createElement('button');
+        fresh.id = 'r-fresh';
+        fresh.textContent = 'REF_FRESH';
+        fresh.addEventListener('click', () => { window.__refHits.fresh += 1 });
+        document.body.prepend(fresh);
+        return 'ok';
+      })()`,
+    )
+    const thirdRefs = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 200 })
+    const freshRef = refFor(thirdRefs, 'REF_FRESH')
+    check(
+      'a new element never reuses a retired ref',
+      Number.isInteger(freshRef) && freshRef > Math.max(saveRef, deleteRef, duplicateRef),
+      JSON.stringify({ freshRef, saveRef, deleteRef, duplicateRef }),
+    )
+
+    // A cloned node carries the old attribute with it; one number must not be
+    // published for two elements.
+    await manager.evaluate(
+      SESSION,
+      `(() => {
+        const clone = document.querySelector('#r-save').cloneNode(true);
+        clone.id = 'r-clone';
+        clone.addEventListener('click', () => { window.__refHits.dup += 1 });
+        document.body.prepend(clone);
+        return 'ok';
+      })()`,
+    )
+    const cloneRefs = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 200 })
+    const cloneNumbers = cloneRefs.elements.map((element) => element.index)
+    check('published refs stay unique after a cloned node copies the attribute', new Set(cloneNumbers).size === cloneNumbers.length, JSON.stringify(cloneNumbers))
+    const saveEntries = cloneRefs.elements.filter((element) => element.label === 'REF_SAVE')
+    check(
+      'both the original and its clone are addressable',
+      saveEntries.length === 2 && new Set(saveEntries.map((element) => element.index)).size === 2,
+      JSON.stringify(saveEntries.map((element) => element.index)),
+    )
+
+    // Ambiguous text: report the candidates instead of clicking the first one.
+    await manager.evaluate(
+      SESSION,
+      `(() => {
+        for (const id of ['r-same-1', 'r-same-2']) {
+          const button = document.createElement('button');
+          button.id = id;
+          button.textContent = 'REF_SAME';
+          button.addEventListener('click', () => { window.__refHits.same += 1 });
+          document.body.append(button);
+        }
+        return 'ok';
+      })()`,
+    )
+    await manager.snapshot(SESSION, { maxChars: 0, maxElements: 200 })
+    let ambiguousError = null
+    try {
+      await manager.clickText(SESSION, 'REF_SAME')
+    } catch (error) {
+      ambiguousError = error.message
+    }
+    check('an ambiguous text click reports the candidates', /2/.test(ambiguousError ?? '') && /REF_SAME/.test(ambiguousError ?? ''), String(ambiguousError))
+    check('an ambiguous text click clicks nothing', (await refHits()).same === 0)
+    const uniqueText = await manager.clickText(SESSION, 'REF_FRESH')
+    check('an unambiguous text click still works', uniqueText.index === freshRef, JSON.stringify(uniqueText))
+
     // Handover fixture: an expired QR with a refresh control, plus a login CTA
     // so loginState has something to report before the "human" logs in. It runs
     // on a real https origin because the fixture needs to write a cookie.
@@ -701,6 +851,51 @@ async function main() {
     } finally {
       await quiet.stop({ keepProfile: false }).catch(() => {})
       await rm(quietDir, { recursive: true, force: true })
+    }
+
+    // -------------------------------------------------------------- tab cap
+    // A cap of 2 with 3 sessions must close the least recently used tab instead
+    // of opening a third one, and the evicted session must come back at the page
+    // it was showing — otherwise eviction would silently reset someone's browser.
+    const capDir = await mkdtemp(join(tmpdir(), 'webpilot-smoke-cap-'))
+    const capEvents = []
+    const cap = new BrowserManager({
+      config: {
+        browserPath: CHROME,
+        profileDir: capDir,
+        mode: 'headless',
+        windowSize: '1280x800',
+        viewport: '1280x800',
+        startUrl: 'about:blank',
+        idleShutdownMinutes: 0,
+        effects: false,
+        maxTabs: 2,
+      },
+      logger: makeLogger('cap'),
+      onFx: () => {},
+      onEvent: (event) => capEvents.push(event),
+    })
+    try {
+      await cap.ensureSession('cap-1')
+      await cap.navigate('cap-1', 'https://example.com/')
+      await cap.ensureSession('cap-2')
+      check('tabs stay under the cap below the limit', cap.sessions.size === 2, String(cap.sessions.size))
+
+      await cap.ensureSession('cap-3')
+      check('a tab past the cap closes one instead of opening', cap.sessions.size === 2, String(cap.sessions.size))
+      check(
+        'the least recently used tab is the one evicted',
+        cap.session('cap-1') === undefined && cap.session('cap-2') !== undefined && cap.session('cap-3') !== undefined,
+      )
+      const evictions = capEvents.filter((event) => event.type === 'session-closed' && event.reason === 'evicted')
+      check('an eviction is announced with its own reason', evictions.length === 1 && evictions[0].sessionId === 'cap-1', JSON.stringify(evictions))
+
+      const reopened = await cap.ensureSession('cap-1')
+      check('an evicted session reopens at its last page', String(reopened.url).startsWith('https://example.com'), String(reopened.url))
+      check('the reopened tab is still held to the cap', cap.sessions.size === 2, String(cap.sessions.size))
+    } finally {
+      await cap.stop({ keepProfile: false }).catch(() => {})
+      await rm(capDir, { recursive: true, force: true })
     }
 
     // --------------------------------------------------------------- teardown

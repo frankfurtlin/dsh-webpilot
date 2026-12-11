@@ -4,7 +4,7 @@
 
 **把浏览器搬进 DSH 宿主：每个会话一个标签页，AI 用 `webpilot_*` 工具操作，你在右侧栏实时看着并随时接手。**
 
-[![Version](https://img.shields.io/badge/version-1.0.0-blue)](package.json)
+[![Version](https://img.shields.io/badge/version-1.3.0-blue)](package.json)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 [English](README.md) · **简体中文**
@@ -25,6 +25,7 @@ dsh-webpilot 在 DSH 宿主里常驻一个 Chrome，每个会话在其中拥有�
   其中四个是这轮实战踩坑后补的：
 
   - `snapshot` 现在**给整页元素编号**，只按窗口返回（`offset` / `maxElements` / `includeClickables`）。之前 60 多个开关的长表单会把提交按钮挤到 80 号之外，直接失去编号；portal 渲染的下拉菜单是无 role 的 `<div>`，也需要 `includeClickables` 才抓得到。
+  - 编号是**稳定引用（ref），不是数组下标**：同一个号永远指同一个元素，重新快照、`look`、页面重渲染都不会把它挪到别的元素上；号发出去就不再发给第二个元素。元素真的被换掉时报 `元素 #7 已失效（stale ref）`，而不是悄悄点中"现在排在第 7 位"的那个；按文字点也一样，多个元素同时匹配时直接列出候选编号并拒绝执行，不会再默认点第一个。
   - `type` 支持 `replace: true`，先清空再输入。否则 `Input.insertText` 是追加，改值会变成「旧值新值」拼在一起。
   - `eval` 在页面里跑一段 JS 并返回 JSON：读 `localStorage`、用已登录会话调站点自己的接口、一次批量做上百个 DOM 操作，都比截图点来点去可靠。它使用页面自身的 origin 与 Cookie。
   - `click` 增加 `x` / `y`，用于只存在于视觉上、没有可用 DOM 节点的目标。
@@ -45,7 +46,8 @@ sudo systemd-run --unit=dsh-webpilot-install --collect --property=Type=oneshot \
 ## 详细文档
 
 
-> 住进 DSH 宿主里的浏览器。每个会话在同一个 Chrome 里拥有自己的标签页；你在 **Web UI 右侧栏**里看这一页、
+> 住进 DSH 宿主里的浏览器。版本记录见 [CHANGELOG.md](CHANGELOG.md)。
+> 每个会话在同一个 Chrome 里拥有自己的标签页；你在 **Web UI 右侧栏**里看这一页、
 > 随时接手，AI 用 `webpilot_*` 工具在同一页上读和操作；所有动作都以 cyber-spider 风格的特效画在面板上，
 > 一眼能看出它在点什么、读哪里。**持久 profile**：扫码登录一次，所有会话、重启之后都还在。
 
@@ -151,6 +153,7 @@ sudo systemd-run --unit=dsh-webpilot-uninstall --collect --property=Type=oneshot
     mode: headless              # auto | headed | headless
     viewport: 1440x900          # 页面视口，也是面板特效坐标系
     idleShutdownMinutes: 30     # 空闲回收；0 = 永不
+    maxTabs: 16                 # 标签页上限，超了关最久未用的（下次调用按原 URL 重开）；0 = 不限
     effects: true               # 关掉则宿主不发 fx 事件
     effectLeadMs: 260           # 动作前给动画留的时间
     lazyTools: false            # true = 由 browser-use 技能开闸后才发布工具
@@ -172,7 +175,8 @@ SwiftShader 兜底（否则 headed 下 `getContext('webgl')` 直接是 `null`，
 ## 验收
 
 ```sh
-node e2e/backend-smoke.mjs   # 宿主半：真实 Chrome、fx 顺序、点击真到页面、截图（不依赖 DSH）
+npm test                     # 纯逻辑单测 18 条（node:test）：地址归一化、失效 ref 文案、特效框过滤、交接状态机、快照文本投影
+node e2e/backend-smoke.mjs   # 宿主半：真实 Chrome、fx 顺序、点击真到页面、截图、ref 契约（不依赖 DSH）
 node e2e/routes-smoke.mjs    # HTTP：鉴权闸门、health/sessions/state、open→close
 node e2e/auto-reveal.mjs     # 全新 Chrome profile：有页面时右栏自动展开、手动收起后不重开
 node e2e/address-bar.mjs     # 面板地址栏：输入→回车→真跳转、裸词拒绝、Ctrl+L/Esc、无文字重叠
@@ -183,7 +187,10 @@ node e2e/run-all.mjs         # 串起来跑，写一份 e2e/shots/run-all-*/summ
 验收走的是**隔离 dev 实例**（`DSH_HOME=~/workspace/.dsh-dev`，端口 3090，raw CDP 驱动，无 Playwright），
 永远不会碰线上 3080；步骤与产物说明见 `e2e/README.md`。
 
-本机实测（2026-11-18）：`run-all` **5/5 步全 PASS** —— backend 57/57、routes 23/23、auto-reveal 15/15、address-bar 16/16、gui-verify 24/24；
+本机实测（2026-12-11，1.3.0）：`npm test` **18/18**；`run-all` **5/5 步全 PASS** —— backend 125/125、routes 23/23、auto-reveal 15/15、address-bar 16/16、gui-verify 24/24。
+backend 新增的 12 条 ref 断言覆盖：重渲染后编号不变、旧编号仍点中它当初指的元素、失效编号被拒绝且不误点别人、退役编号不复用、克隆节点后编号仍唯一、歧义文字列候选。
+
+早先记录（2026-11-18，1.0.0）：`run-all` **5/5 步全 PASS** —— backend 57/57、routes 23/23、auto-reveal 15/15、address-bar 16/16、gui-verify 24/24；
 截图见 `e2e/shots/<run>/`（`hero/hero-panel.png` 为面板 + 页面 + HUD 的成品图，`03-panel-standby.png` 为空态）。
 安装到线上后的自动探测为 `scripts/postinstall-gui.mjs`（9 项：GUI 正常启动、右栏壳在、health 200、无未捕获异常），
 `scripts/install.sh` 在健康检查通过后会自动跑它（探测失败不影响安装结论）。

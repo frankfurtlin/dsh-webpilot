@@ -1,0 +1,66 @@
+/**
+ * The text projection of `webpilot_snapshot` (`formatSnapshot`). The model
+ * reads this text, not the JSON, so the window math ("…还有 N 个未列出"),
+ * the element line shape and the truncation notice are part of the contract.
+ */
+
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import { formatSnapshot } from '../lib/tools.js'
+
+const element = (overrides) => ({ index: 1, tag: 'button', label: 'Save', ...overrides })
+
+test('the inventory says which window of how many elements it shows', () => {
+  const text = formatSnapshot({
+    title: 'Checkout',
+    url: 'https://shop.test/cart',
+    total: 200,
+    offset: 80,
+    elements: [element({ index: 81 }), element({ index: 82 }), element({ index: 83 })],
+    text: '',
+  })
+  assert.match(text, /^Checkout\nhttps:\/\/shop\.test\/cart\n/)
+  assert.match(text, /可交互元素 \(3 个，窗口 81-83 \/ 共 200 个，还有 117 个未列出（webpilot_snapshot offset=83 看下一页）\):/)
+})
+
+test('a complete inventory just says how many there are', () => {
+  const text = formatSnapshot({ total: 2, elements: [element({ index: 1 }), element({ index: 2 })] })
+  assert.match(text, /可交互元素 \(2 个，共 2 个\):/)
+  assert.doesNotMatch(text, /未列出/)
+})
+
+test('an element line carries ref, tag, type, label, value and state', () => {
+  const text = formatSnapshot({
+    total: 2,
+    elements: [
+      element({ index: 12, tag: 'input', type: 'email', label: 'Email', value: 'a@b.test' }),
+      element({ index: 13, label: 'Delete', disabled: true }),
+    ],
+  })
+  assert.match(text, /  \[12\] <input> type=email "Email" 值="a@b\.test"/)
+  assert.match(text, /  \[13\] <button> "Delete" \(disabled\)/)
+})
+
+test('a long link is shortened but still identifiable', () => {
+  const href = `https://shop.test/${'x'.repeat(120)}`
+  const text = formatSnapshot({ total: 1, elements: [element({ index: 3, tag: 'a', label: 'Docs', href })] })
+  const line = text.split('\n').find((candidate) => candidate.includes('[3]'))
+  assert.match(line, /→ https:\/\/shop\.test\/x{85,}/)
+  assert.ok(line.trimEnd().endsWith('…'), line)
+  assert.ok(line.length < href.length + 30, `${line.length}`)
+})
+
+test('truncated page text says so, complete text does not', () => {
+  const truncated = formatSnapshot({ total: 0, text: 'abc', textTotal: 100 })
+  assert.match(truncated, /页面正文（已截断：全文 100 字，这里 3 字）:\nabc/)
+
+  const complete = formatSnapshot({ total: 0, text: 'abc' })
+  assert.match(complete, /页面正文:\nabc/)
+  assert.doesNotMatch(complete, /已截断/)
+})
+
+test('an empty snapshot renders nothing instead of a stub header', () => {
+  assert.equal(formatSnapshot({}), '')
+  assert.equal(formatSnapshot({ elements: [], text: '' }), '')
+})
