@@ -290,8 +290,44 @@ TZ=Asia/Shanghai node e2e/address-bar.mjs
 
 ### 9.4 边界（没做的）
 
-- ref 仍由注入页面的 `data-webpilot-index` 属性承载：站点自己的 CSS/序列化能看到它。Tier B（快照时记
-  `backendNodeId` + 文档 id，动作前 `DOM.resolveNode` 校验，属性只当加速）没做。
+- ref 当时仍由注入页面的 `data-webpilot-index` 属性承载：站点自己的 CSS/序列化能看到它。
+  （已由 §10 换成页内弱引用表，不再写 DOM。）
 - 克隆节点的身份按文档序归第一个持有者：真实站点里复制体与原节点行为通常一致，可以接受。
 - 编号在一个长会话里只增不减，数字会变大（仍远短于元素名）。
 - `total` 仍被 `MAX_INDEXED_ELEMENTS=800` 静默截断（应报真实总数 + `capped`），未在这次范围内。
+
+## 10. 追加（2026-12-11 晚）：引用改由页内弱引用表承载（1.4.0）
+
+### 10.1 为什么
+
+§9 的编号虽然稳定了，但载体是写进被访问页面的 `data-webpilot-index` 属性，有三个后遗症：
+站点自己的 CSS/序列化/指纹脚本能看到它；`cloneNode(true)` 会把属性复制给复制体（同一号两个节点，
+只能靠「文档序第一个」猜）；属性被站点抹掉（虚拟列表重建、innerHTML 重写）就再也找不回来。
+另外 `MAX_INDEXED_ELEMENTS=800` 之外的命中是静默丢弃的，模型会把 800 当成「全部」。
+
+### 10.2 改了什么（`lib/browser.js`）
+
+- 页内注册表 `window.__webpilotRefs`：`byRef: Map<ref, WeakRef<Element>>` +
+  `byEl: WeakMap<Element, ref>` + `seq` + `last`（最近一次快照编号过的 ref 列表）。
+  快照按「元素是否已有 ref」复用或续号；动作时 `elementForRef(ref)` 取活元素，
+  死掉/已移出文档的顺手删表项并返回 stale。
+- 不再写任何 DOM 属性；`locate()` / `readFieldValue()` / `clickText()` / `look()` /
+  `fileInputObjectId()` 全部改走注册表。「一号多元素」的 ambiguous 分支删除（不再可能发生）。
+- 快照新增 `indexed`（拿到 ref 的个数）与 `capped`（页面命中数超过 800），`total` 在
+  超限时是真实总数；`formatSnapshot` 相应改文案，不再提示一个到不了的 offset。
+- 顺手修了 `includeClickables` 与 `clickSelector` 里被模板转义写坏的正则（`\s` 变成 `s`）。
+
+### 10.3 验证
+
+- 单测 19/19；`backend-smoke` **134/134**（新增：DOM 里没有注入属性、页面清空注册表后旧号
+  变 stale 且下次快照续号、900 个按钮报 total/capped、按 ref 上传落到指定 input/失效不误投）。
+- `run-all` 全量见 §11/README 的当日记录。
+
+### 10.4 剩下的风险
+
+- `window.__webpilotRefs` 是页面全局：极端站点清 `window` 会让旧号失效——已测，结果是 stale，
+  不会误点；下一次快照恢复。
+- 极旧 Chrome 没有 `WeakRef` 时退化成强引用（身份仍正确，只是不回收被删节点）。
+- 仍然不进 iframe / shadow root（另议）。
+- `last` 只保留最近一次快照的列表，`clickText` 不再能命中「更早快照里、现在已经不可见」的元素
+  （这本来就是它不该点的）。

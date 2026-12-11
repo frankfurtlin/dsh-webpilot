@@ -17,7 +17,7 @@
  */
 
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BrowserManager, normalizeAddress, sleep } from '../lib/browser.js'
@@ -600,6 +600,85 @@ async function main() {
     check('an ambiguous text click clicks nothing', (await refHits()).same === 0)
     const uniqueText = await manager.clickText(SESSION, 'REF_FRESH')
     check('an unambiguous text click still works', uniqueText.index === freshRef, JSON.stringify(uniqueText))
+
+    // The registry lives in the page and nothing is written into the DOM: a site
+    // cannot see refs, and cloneNode cannot copy them.
+    const injected = await manager.evaluate(SESSION, "document.querySelectorAll('*[data-webpilot-index]').length")
+    check('refs are kept out of the page DOM', injected === 0, String(injected))
+
+    // A site that clears page globals must turn its refs into stale refs, not
+    // into a crash or a click on the wrong element; the next snapshot rebuilds
+    // the registry above the old numbers.
+    await manager.evaluate(SESSION, "(() => { window.__webpilotRefs = undefined; return 'ok' })()")
+    let clearedError = null
+    try {
+      await manager.click(SESSION, freshRef)
+    } catch (error) {
+      clearedError = error.message
+    }
+    check('a cleared registry turns refs into stale refs', /stale|失效/i.test(clearedError ?? ''), String(clearedError))
+    const rebuilt = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 20 })
+    check(
+      'the next snapshot rebuilds refs above the old numbers',
+      rebuilt.elements.length > 0 && rebuilt.elements.every((element) => element.index > freshRef),
+      JSON.stringify(rebuilt.elements.map((element) => element.index)),
+    )
+
+    // 900 visible buttons is past the 800-ref cap: the model must be told the
+    // page holds more than it can address, instead of believing 800 is all.
+    await manager.navigate(SESSION, 'about:blank')
+    await manager.evaluate(
+      SESSION,
+      `(() => {
+        document.body.innerHTML = '';
+        for (let index = 0; index < 900; index += 1) {
+          const button = document.createElement('button');
+          button.textContent = 'BULK ' + index;
+          document.body.append(button);
+        }
+        return document.querySelectorAll('button').length;
+      })()`,
+    )
+    const capped = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 5 })
+    check(
+      'snapshot reports the true element count past the ref cap',
+      capped.total === 900 && capped.indexed === 800 && capped.capped === true,
+      JSON.stringify({ total: capped.total, indexed: capped.indexed, capped: capped.capped }),
+    )
+    check(
+      'a capped snapshot still returns a small window of refs',
+      capped.elements.length === 5 && capped.elements.every((element) => Number.isInteger(element.index)),
+    )
+
+    // Upload by ref is the other consumer of the registry: the file must land on
+    // the input the ref names, and a removed input must not silently hand the
+    // file to a different one.
+    const uploadDir = await mkdtemp(join(tmpdir(), 'webpilot-upload-'))
+    const uploadPath = join(uploadDir, 'probe.txt')
+    await writeFile(uploadPath, 'webpilot upload probe\n')
+    await manager.navigate(SESSION, 'about:blank')
+    await manager.evaluate(SESSION, `(() => {
+      document.body.innerHTML = '<input id="first" type="file"><input id="second" type="file">';
+      return 'ok';
+    })()`)
+    const uploadSnap = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 20 })
+    const fileRefs = uploadSnap.elements.filter((element) => element.tag === 'input').map((element) => element.index)
+    check('both file inputs get distinct refs', fileRefs.length === 2 && fileRefs[0] !== fileRefs[1], JSON.stringify(fileRefs))
+    const uploaded = await manager.upload(SESSION, { index: fileRefs[0] }, [uploadPath])
+    check('upload by ref fills the input the ref points at', uploaded.mode === 'input', JSON.stringify(uploaded))
+    const landed = JSON.parse(
+      await manager.evaluate(SESSION, "JSON.stringify({ first: document.querySelector('#first').files.length, second: document.querySelector('#second').files.length })"),
+    )
+    check('the file landed on the first input only', landed.first === 1 && landed.second === 0, JSON.stringify(landed))
+    await manager.evaluate(SESSION, "(() => { document.querySelector('#first').remove(); return 'ok' })()")
+    let uploadStale = null
+    try {
+      await manager.upload(SESSION, { index: fileRefs[0] }, [uploadPath])
+    } catch (error) {
+      uploadStale = error.message
+    }
+    check('upload refuses a stale ref instead of filling another input', /stale|失效/i.test(uploadStale ?? ''), String(uploadStale))
+    await rm(uploadDir, { recursive: true, force: true })
 
     // Handover fixture: an expired QR with a refresh control, plus a login CTA
     // so loginState has something to report before the "human" logs in. It runs

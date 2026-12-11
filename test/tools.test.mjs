@@ -24,6 +24,19 @@ test('the inventory says which window of how many elements it shows', () => {
   assert.match(text, /可交互元素 \(3 个，窗口 81-83 \/ 共 200 个，还有 117 个未列出（webpilot_snapshot offset=83 看下一页）\):/)
 })
 
+test('a capped inventory says the page holds more than the indexed refs', () => {
+  const text = formatSnapshot({
+    total: 1200,
+    indexed: 800,
+    capped: true,
+    offset: 0,
+    elements: [element({ index: 1 }), element({ index: 2 })],
+  })
+  assert.match(text, /可交互元素 \(2 个，窗口 1-2 \/ 已编号 800 个，页面共 1200 个（超出部分请滚动或缩小范围再看）\):/)
+  // 不能建议一个到不了的 offset：第 801 个元素根本没有 ref。
+  assert.doesNotMatch(text, /offset=2\b/)
+})
+
 test('a complete inventory just says how many there are', () => {
   const text = formatSnapshot({ total: 2, elements: [element({ index: 1 }), element({ index: 2 })] })
   assert.match(text, /可交互元素 \(2 个，共 2 个\):/)
