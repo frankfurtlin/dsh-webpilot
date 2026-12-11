@@ -331,3 +331,39 @@ TZ=Asia/Shanghai node e2e/address-bar.mjs
 - 仍然不进 iframe / shadow root（另议）。
 - `last` 只保留最近一次快照的列表，`clickText` 不再能命中「更早快照里、现在已经不可见」的元素
   （这本来就是它不该点的）。
+
+## 11. 追加（2026-12-11 晚）：同源 iframe / shadow DOM 纳入元素清单（1.5.0）
+
+### 11.1 为什么
+
+§10 之后剩下的最大盲区是「页面里的页面」：`document.querySelectorAll` 既不进 iframe
+也不进 shadow root，而支付页、嵌入式编辑器、部分 SaaS 登录框恰好都是这么搭的。
+模型看到的是一个空页面，没有任何提示——只能截图猜。
+
+### 11.2 改了什么（`lib/browser.js`）
+
+- 快照的收集改成递归遍历：同源 iframe（含嵌套）与 open shadow root 里的元素和主文档
+  一视同仁；跨域 iframe 的 `contentDocument` 是 null，单独计数并带 src 上报。
+- `box` 统一用 `topRectOf()` 换算到最外层文档坐标（逐层加 iframe 的 rect 与 client 边框），
+  所以 `look` 画出来的编号框和截图、面板坐标是同一套。
+- 动作前预检换成 `hitTestElement()`：从最内层文档开始逐层 `elementFromPoint`，每层期望
+  命中的是「更内层的那个容器」（元素本身 / 承载它的 iframe）；shadow 内容比宿主
+  （探针实测：`document.elementFromPoint` 对 shadow 内容返回宿主），顺带算出顶层坐标。
+- `scrollIntoViewAll()`：元素先在自己文档滚到中间，再逐层把外层 iframe 滚到中间，最后
+  才派发顶层坐标的鼠标事件（否则 iframe 还在屏幕外，点下去坐标是错的）。
+- `attachedToTop()`：frame 链必须一路挂到顶层文档；帧被摘掉就报 stale。
+
+### 11.3 验证
+
+- 真机实测（探针脚本）：同源 iframe 内按钮用顶层坐标点击能收到事件；shadow 内容的
+  `elementFromPoint` 返回宿主；`data:` iframe 的 `contentDocument` 为 null。
+- `backend-smoke` 141/141：shadow / 同源 iframe / 嵌套 iframe 都进了清单、都点得通，
+  iframe 内元素的 box ≥ iframe 的偏移量，跨域 iframe 被计数并带 src。
+- 单测 20/20（新增跨域盲区文案）。
+
+### 11.4 剩下的
+
+- 跨域 iframe（OOPIF）里的元素仍然读不到、不能直接点：目前只上报盲区。真要支持需要
+  `Target.setAutoAttach` 接子 target、按 frame 派发 ref 与坐标——单独一版。
+- closed shadow root 按浏览器设计就读不到。
+- iframe 内部 `scrollIntoView` 被站点改写时没有 wheel 兜底（和主文档同一个已知问题）。

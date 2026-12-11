@@ -73,6 +73,20 @@ test('truncated page text says so, complete text does not', () => {
   assert.doesNotMatch(complete, /已截断/)
 })
 
+test('an unreadable cross-origin frame is reported as a blind spot', () => {
+  const text = formatSnapshot({
+    total: 0,
+    frames: { readable: 2, unreadable: 1, crossOrigin: ['data:text/html,<button>X</button>'] },
+    text: 'hello',
+  })
+  assert.match(text, /注意：页面里还有 1 个跨域 iframe，里面的内容这里读不到（data:text\/html,<button>X<\/button>）/)
+  assert.match(text, /webpilot_screenshot/)
+
+  // 全部可读时不该出现这条噪音。
+  const quiet = formatSnapshot({ total: 1, frames: { readable: 2, unreadable: 0, crossOrigin: [] }, elements: [element({})] })
+  assert.doesNotMatch(quiet, /跨域/)
+})
+
 test('an empty snapshot renders nothing instead of a stub header', () => {
   assert.equal(formatSnapshot({}), '')
   assert.equal(formatSnapshot({ elements: [], text: '' }), '')

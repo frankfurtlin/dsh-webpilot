@@ -680,6 +680,92 @@ async function main() {
     check('upload refuses a stale ref instead of filling another input', /stale|失效/i.test(uploadStale ?? ''), String(uploadStale))
     await rm(uploadDir, { recursive: true, force: true })
 
+    // ------------------------------------------------ iframes + open shadow DOM
+    // From the agent's side these are one page: a control inside a same-origin
+    // iframe (even nested) or an open shadow root must be indexed, its box must
+    // land in top-page coordinates, and a click must reach it. A cross-origin
+    // frame is a blind spot that has to be named, not silently dropped.
+    await manager.navigate(SESSION, 'about:blank')
+    await manager.evaluate(
+      SESSION,
+      `(() => {
+        document.body.innerHTML = '';
+        window.__npHits = { shadow: 0, frame: 0, nested: 0 };
+        const host = document.createElement('div');
+        host.id = 'shadow-host';
+        host.style.cssText = 'position:fixed;left:40px;top:40px;width:260px;height:80px;background:#eee';
+        const root = host.attachShadow({ mode: 'open' });
+        const shadowButton = document.createElement('button');
+        shadowButton.textContent = 'SHADOW_BTN';
+        shadowButton.style.cssText = 'position:absolute;left:10px;top:10px';
+        shadowButton.addEventListener('click', () => { window.__npHits.shadow += 1 });
+        root.append(shadowButton);
+        document.body.append(host);
+
+        const frame = document.createElement('iframe');
+        frame.id = 'same-frame';
+        frame.style.cssText = 'position:fixed;left:420px;top:40px;width:300px;height:120px';
+        frame.srcdoc = '<button id="frame-btn" style="position:absolute;left:20px;top:20px">FRAME_BTN</button>';
+        frame.addEventListener('load', () => {
+          frame.contentDocument.getElementById('frame-btn').addEventListener('click', () => { window.__npHits.frame += 1 });
+          const nested = frame.contentDocument.createElement('iframe');
+          nested.id = 'nested-frame';
+          nested.style.cssText = 'position:absolute;left:20px;top:50px;width:200px;height:60px';
+          nested.srcdoc = '<button id="nested-btn" style="position:absolute;left:10px;top:10px">NESTED_BTN</button>';
+          nested.addEventListener('load', () => {
+            nested.contentDocument.getElementById('nested-btn').addEventListener('click', () => { window.__npHits.nested += 1 });
+          });
+          frame.contentDocument.body.append(nested);
+        });
+        document.body.append(frame);
+
+        const cross = document.createElement('iframe');
+        cross.id = 'cross-frame';
+        cross.style.cssText = 'position:fixed;left:420px;top:200px;width:200px;height:80px';
+        cross.src = 'data:text/html,<button>CROSS_BTN</button>';
+        document.body.append(cross);
+        return 'ok';
+      })()`,
+    )
+    let nestedReady = false
+    for (let attempt = 0; attempt < 30 && !nestedReady; attempt += 1) {
+      nestedReady = (await manager.evaluate(
+        SESSION,
+        "(() => { const f = document.querySelector('#same-frame'); const n = f?.contentDocument?.querySelector('#nested-frame'); return Boolean(n && n.contentDocument?.querySelector('#nested-btn')); })()",
+      )) === true
+      if (!nestedReady) await sleep(100)
+    }
+    check('the nested iframe fixture loaded', nestedReady)
+    const frameSnap = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 40 })
+    const frameRef = (label) => frameSnap.elements.find((element) => element.label === label)?.index
+    const shadowRef = frameRef('SHADOW_BTN')
+    const sameRef = frameRef('FRAME_BTN')
+    const nestedRef = frameRef('NESTED_BTN')
+    check(
+      'shadow, iframe and nested-iframe controls are all indexed',
+      Number.isInteger(shadowRef) && Number.isInteger(sameRef) && Number.isInteger(nestedRef),
+      JSON.stringify(frameSnap.elements.map((element) => element.label)),
+    )
+    const sameBox = frameSnap.elements.find((element) => element.label === 'FRAME_BTN')?.box
+    check(
+      'an iframe control box is reported in top-page coordinates',
+      sameBox !== undefined && sameBox.x >= 420 && sameBox.y >= 40,
+      JSON.stringify(sameBox),
+    )
+    check(
+      'the unreadable cross-origin frame is reported, not dropped',
+      frameSnap.frames?.unreadable >= 1 && String(frameSnap.frames?.crossOrigin?.[0] ?? '').startsWith('data:'),
+      JSON.stringify(frameSnap.frames),
+    )
+
+    await manager.click(SESSION, shadowRef)
+    await manager.click(SESSION, sameRef)
+    await manager.click(SESSION, nestedRef)
+    const npHits = JSON.parse(await manager.evaluate(SESSION, 'JSON.stringify(window.__npHits)'))
+    check('the shadow-root button received the click', npHits.shadow === 1, JSON.stringify(npHits))
+    check('the iframe button received the click through top-page coordinates', npHits.frame === 1, JSON.stringify(npHits))
+    check('the nested iframe button received the click', npHits.nested === 1, JSON.stringify(npHits))
+
     // Handover fixture: an expired QR with a refresh control, plus a login CTA
     // so loginState has something to report before the "human" logs in. It runs
     // on a real https origin because the fixture needs to write a cookie.

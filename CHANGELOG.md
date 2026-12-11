@@ -3,6 +3,30 @@
 本文件记录 dsh-webpilot 对外可见的变化。`1.2.0` 及更早的提交历史见 `git log`。
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.5.0] — 2026-12-11
+
+### 新增
+
+- **同源 iframe 与 open shadow root 纳入同一份元素清单**。快照递归遍历同源 iframe
+  （含嵌套）和打开的 shadow root，里面的按钮/输入框和主文档一样有 ref、一样能点；
+  元素 `box` 统一换算到最外层文档坐标，`webpilot_look` 的编号框与面板截图对齐。
+- 动作前预检改成**逐层命中测试**：shadow 内容浏览器只报宿主、iframe 内容只报
+  `<iframe>`，所以每层按该层文档的 `elementFromPoint` 判定；元素先在自己的文档里滚到
+  中间，再把外层 iframe 逐层滚到中间，最后派发顶层坐标的鼠标事件。
+- **跨域 iframe 明说读不到**：快照返回 `frames: { readable, unreadable, crossOrigin[] }`，
+  渲染时补一行「还有 N 个跨域 iframe，内容读不到（src）；用 webpilot_screenshot 或直接
+  navigate 到它的 src」，不再让模型以为页面就这些。
+
+### 变更
+
+- 新增 `attachedToTop()`：元素所在的 frame 链必须一路挂到顶层文档；帧被摘掉的元素
+  直接报 stale，不会拿着失效坐标乱点。
+
+### 测试
+
+- 单测 20 条（新增跨域盲区文案）；`backend-smoke` 141 条，新增 shadow / 同源 iframe /
+  嵌套 iframe 的索引与点击、iframe 内元素 box 的顶层坐标、跨域 iframe 的上报。
+
 ## [1.4.0] — 2026-12-11
 
 ### 变更
