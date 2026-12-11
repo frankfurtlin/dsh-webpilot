@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-[![Version](https://img.shields.io/badge/version-1.8.0-blue)](package.json)
+[![Version](https://img.shields.io/badge/version-1.9.0-blue)](package.json)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Platform](https://img.shields.io/badge/DSH-DeepSeek%20Harness-5b5ef7)](https://github.com/frankfurtlin/dsh-pocket)
 
@@ -155,7 +155,7 @@ Two levels, both dependency-free:
 
 - `npm test` — 24 pure unit tests (`node:test`): address normalization, the stale-ref message, effect-box filtering, the hand-over state machine, and the snapshot text projection. No Chrome, no DSH; this is what CI runs.
 - `TZ=Asia/Shanghai node e2e/backend-smoke.mjs` — the host half against a real Chrome over raw CDP: navigation, effect order, real clicks, drag, wait, `look`, the ref contract (a re-render keeps every ref, a vanished one is refused as stale), and the `ask_human` hand-over.
-- `TZ=Asia/Shanghai node e2e/run-all.mjs` — the five-step acceptance on an isolated dev instance (`:3090`, `DSH_HOME=~/workspace/.dsh-dev`, never production): host smoke 160, HTTP routes 23, sidebar auto-reveal 15, address bar 16, and one real agent turn 24 assertions. Prerequisites are in [e2e/README.md](e2e/README.md).
+- `TZ=Asia/Shanghai node e2e/run-all.mjs` — the five-step acceptance on an isolated dev instance (`:3090`, `DSH_HOME=~/workspace/.dsh-dev`, never production): host smoke 161, HTTP routes 23, sidebar auto-reveal 15, address bar 16, and one real agent turn 24 assertions. Prerequisites are in [e2e/README.md](e2e/README.md).
 
 ## Docs
 

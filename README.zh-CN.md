@@ -4,7 +4,7 @@
 
 **把浏览器搬进 DSH 宿主：每个会话一个标签页，AI 用 `webpilot_*` 工具操作，你在右侧栏实时看着并随时接手。**
 
-[![Version](https://img.shields.io/badge/version-1.8.0-blue)](package.json)
+[![Version](https://img.shields.io/badge/version-1.9.0-blue)](package.json)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 [English](README.md) · **简体中文**
@@ -191,7 +191,7 @@ node e2e/run-all.mjs         # 串起来跑，写一份 e2e/shots/run-all-*/summ
 验收走的是**隔离 dev 实例**（`DSH_HOME=~/workspace/.dsh-dev`，端口 3090，raw CDP 驱动，无 Playwright），
 永远不会碰线上 3080；步骤与产物说明见 `e2e/README.md`。
 
-本机实测（2026-12-11，1.8.0）：`npm test` **24/24**；`run-all` **5/5 步全 PASS** —— backend 160/160、routes 23/23、auto-reveal 15/15、address-bar 16/16、gui-verify 24/24。
+本机实测（2026-12-11，1.9.0）：`npm test` **24/24**；`run-all` **5/5 步全 PASS** —— backend 161/161、routes 23/23、auto-reveal 15/15、address-bar 16/16、gui-verify 24/24。
 backend 新增的 12 条 ref 断言覆盖：重渲染后编号不变、旧编号仍点中它当初指的元素、失效编号被拒绝且不误点别人、退役编号不复用、克隆节点后编号仍唯一、歧义文字列候选。
 
 早先记录（2026-11-18，1.0.0）：`run-all` **5/5 步全 PASS** —— backend 57/57、routes 23/23、auto-reveal 15/15、address-bar 16/16、gui-verify 24/24；

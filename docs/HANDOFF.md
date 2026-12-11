@@ -478,5 +478,23 @@ TZ=Asia/Shanghai node e2e/address-bar.mjs
 
 - 只处理「有独立 target 的」跨域帧；`data:`/`srcdoc` 一类没有独立 target 的仍按盲区上报。
 - OOPIF 里再嵌 OOPIF（两层以上）没有递归登记子会话；目前只取第一层。
-- 跨域帧里的元素没有进 `clickText` 的候选（按文字点只扫主文档 + 同源帧），要精确点请用
-  ref。这是下一步可以补的。
+- 跨域帧里的元素后来已进 `clickText` 候选（见 §15）。
+
+## 15. 追加（2026-12-11 夜）：clickText 覆盖跨域帧（1.9.0）
+
+### 15.1 为什么
+
+§14 之后，跨域帧里的元素有 ref 能点，但按文字点击只扫主文档 + 同源帧的注册表。
+真实场景里 OAuth/支付控件常常只有文案没有 id，模型自然会说「点『同意并继续』」。
+
+### 15.2 改了什么
+
+- 把 `clickText` 的页内匹配表达式抽成 `textMatchExpr(needle)`，主文档与每个跨域帧共用。
+- `clickText` 先快照（各 realm 的 `last` 就是本次编号过的元素），然后逐 realm 跑匹配、
+  合并 count/候选；候选行带 `(帧 xxxxxxxx)`，跨帧重名也能分辨。
+- 唯一命中时直接 `click(ref)`，ref 归属会让 `locate` 走对应的帧会话。
+
+### 15.3 验证
+
+- `backend-smoke` 161/161：跨域 iframe 里的按钮（点过之后文案变成 CLICKED）能被
+  `clickText('CLICKED')` 找到，且返回的 ref 与快照里那个子帧元素一致。

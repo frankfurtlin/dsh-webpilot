@@ -865,6 +865,12 @@ async function main() {
       afterOopif.elements.some((element) => element.label === 'CLICKED'),
       JSON.stringify(afterOopif.elements.map((element) => element.label)),
     )
+    const oopifText = await manager.clickText(SESSION, 'CLICKED')
+    check(
+      'clickText finds a control inside a cross-origin iframe',
+      oopifText.index === oopifButton.index,
+      JSON.stringify(oopifText),
+    )
     const oopifInput = afterOopif.elements.find((element) => element.tag === 'input' && typeof element.frame === 'string')
     const oopifTyped = await manager.type(SESSION, oopifInput.index, 'oopif text')
     check(
