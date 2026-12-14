@@ -128,6 +128,7 @@ async function main() {
     const status = await manager.status(SESSION)
     check('chrome process is running', status.running === true)
     check('headless mode was used', status.mode === 'headless', String(status.mode))
+    check('status reports where downloads land', typeof status.downloadsDir === 'string' && status.downloadsDir.endsWith('downloads'), String(status.downloadsDir))
     check(
       'reported UA is not HeadlessChrome',
       typeof status.userAgent === 'string' && !/HeadlessChrome/i.test(status.userAgent),
@@ -602,6 +603,51 @@ async function main() {
     check('an ambiguous text click clicks nothing', (await refHits()).same === 0)
     const uniqueText = await manager.clickText(SESSION, 'REF_FRESH')
     check('an unambiguous text click still works', uniqueText.index === freshRef, JSON.stringify(uniqueText))
+
+    // A button and its own <span> share the label; clicking either is the same
+    // event, so it must not be reported as an ambiguity.
+    await manager.evaluate(
+      SESSION,
+      `(() => {
+        document.body.innerHTML = '<button id="nest" style="position:absolute;left:20px;top:20px;width:240px;height:44px">NEST_TARGET<span>NEST_TARGET</span></button>';
+        window.__nestHits = 0;
+        document.getElementById('nest').addEventListener('click', () => { window.__nestHits += 1 });
+        return 'ok';
+      })()`,
+    )
+    await manager.snapshot(SESSION, { maxChars: 0, maxElements: 200 })
+    const nestedText = await manager.clickText(SESSION, 'NEST_TARGET')
+    check('a button and its inner span are one target, not an ambiguity', (await manager.evaluate(SESSION, 'window.__nestHits')) === 1, JSON.stringify(nestedText))
+
+    // A clickable <div> that keeps the default cursor is not in the indexed
+    // inventory (isClickableFallback wants cursor:pointer); the text scan has to
+    // find it anyway — this is the "通关任务 领秒点" sidebar case.
+    await manager.evaluate(
+      SESSION,
+      `(() => {
+        document.body.innerHTML = '<div id="plain" style="position:absolute;left:20px;top:20px;width:260px;height:44px;cursor:default">PLAIN_TARGET 领秒点</div>';
+        window.__plainHits = 0;
+        document.getElementById('plain').addEventListener('click', () => { window.__plainHits += 1 });
+        return 'ok';
+      })()`,
+    )
+    await manager.snapshot(SESSION, { maxChars: 0, maxElements: 200 })
+    const scanText = await manager.clickText(SESSION, 'PLAIN_TARGET')
+    check('clickText falls back to a full-document text scan for un-indexed targets', (await manager.evaluate(SESSION, 'window.__plainHits')) === 1 && scanText.matchedBy === 'text-scan', JSON.stringify(scanText))
+
+    // A coordinate click has no DOM identity: report what was actually under the
+    // pointer so a blind click is auditable instead of silent.
+    await manager.evaluate(
+      SESSION,
+      `(() => {
+        document.body.innerHTML = '<button id="hitme" style="position:absolute;left:40px;top:40px;width:160px;height:40px">HIT_ME</button>';
+        window.__hitHits = 0;
+        document.getElementById('hitme').addEventListener('click', () => { window.__hitHits += 1 });
+        return 'ok';
+      })()`,
+    )
+    const hitClick = await manager.clickAt(SESSION, 120, 60)
+    check('a coordinate click reports which element it hit', hitClick.hit?.tag === 'button' && /HIT_ME/.test(hitClick.hit?.label ?? ''), JSON.stringify(hitClick.hit))
 
     // The registry lives in the page and nothing is written into the DOM: a site
     // cannot see refs, and cloneNode cannot copy them.
