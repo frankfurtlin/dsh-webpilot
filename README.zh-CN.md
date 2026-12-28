@@ -213,7 +213,7 @@ backend 新增的 12 条 ref 断言覆盖：重渲染后编号不变、旧编号
 
 ## 安全
 
-- 面板与 WebSocket 和 DSH Web UI **同一套认证**（`connection.requestRejection`）；能看面板的人本来就能操作宿主浏览器。
+- 面板与 WebSocket 和 DSH Web UI **同一套认证**（DSH ≤0.3 用 `connection.requestRejection`；0.4+ 用 `connection.isTrustedRequest` + `connection:authentication.authenticate`）；能看面板的人本来就能操作宿主浏览器。
 - 会话之间隔离的是**页面状态**，不是身份：共享 profile 意味着所有会话共享同一批登录态——这是产品意义所在，也是风险所在。
 - profile 里是真实会话，只留在宿主本地，不上传。
 - CDP 端口只绑 127.0.0.1；输入回灌只走基线白名单消息，不向页面暴露 `Runtime.evaluate`。

@@ -139,6 +139,10 @@ The fields below are the ones worth knowing. The full list is `DEFAULT_CONFIG` i
 
 The installer reads `DSH_PROFILE_DIR` (default `~/.dsh/profiles/web`), `DSH_SERVICE` (default `deepseek-harness`), and `DSH_WEB_HOST` / `DSH_WEB_PORT` (default `127.0.0.1:3080`). The plugin reads `DSH_HOME`.
 
+## DSH compatibility
+
+The panel HTTP routes and the `/stream` WebSocket upgrade share DSH's login gate: `connection.requestRejection(req)` on DSH ≤ 0.3, and `connection.isTrustedRequest(req)` followed by `connection:authentication.authenticate(req)` on DSH 0.4+ (read lazily with `ctx.get('connection:authentication', false)`). Untrusted Host/Origin gets 403, an unauthenticated request gets 401, and missing services or a failed check are rejected with 401.
+
 ## What it doesn't do
 
 - It is not a remote desktop. Native dialogs, file pickers and browser chrome are outside the panel.
