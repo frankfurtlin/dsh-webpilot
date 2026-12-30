@@ -58,7 +58,15 @@ try
     const health = await api(base, cookie, '/health')
     check('GET /health returns 200', health.status === 200, `status ${health.status} ${health.text.slice(0, 200)}`)
     check('GET /health {ok:true, version}', health.json?.ok === true && health.json?.version === packageJson.version, JSON.stringify(health.json))
-    check('GET /health profileDir lives in the dev home', typeof health.json?.profileDir === 'string' && health.json.profileDir.startsWith(`${DEV_HOME}/`), health.json?.profileDir)
+    if (health.json?.remote !== null && health.json?.remote !== undefined)
+    {
+        check('GET /health reports the remote runtime and its profile', typeof health.json.remote.host === 'string' && health.json.profileDir === health.json.remote.profileDir,
+            JSON.stringify({ remote: health.json.remote, profileDir: health.json.profileDir }))
+    }
+    else
+    {
+        check('GET /health profileDir lives in the dev home', typeof health.json?.profileDir === 'string' && health.json.profileDir.startsWith(`${DEV_HOME}/`), health.json?.profileDir)
+    }
 
     const sessions = await api(base, cookie, '/sessions')
     check('GET /sessions returns 200', sessions.status === 200, `status ${sessions.status}`)

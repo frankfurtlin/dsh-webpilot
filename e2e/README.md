@@ -121,6 +121,25 @@ background job. Live DSH on `:3080` is never restarted or written to.
 
 - The human-takeover flow (`webpilot_ask_human` + human reply) is not automated.
 - Mobile/narrow viewport rendering and real remote-host latency are out of scope.
+## Remote runtime smoke
+
+`e2e/remote-smoke.mjs` drives `BrowserManager` against a remote Chromium over SSH
+without launching a local Chrome. It needs SSH key access to the target, the image
+built from `remote/Dockerfile`, and Docker on that host:
+
+```bash
+WEBPILOT_REMOTE_HOST=10.1.12.12 WEBPILOT_REMOTE_PORT=2222 \
+WEBPILOT_REMOTE_BASE=/srv/webpilot-remote-e2e \
+WEBPILOT_REMOTE_CONTAINER=webpilot-remote-e2e \
+WEBPILOT_REMOTE_CDP_PORT=9322 TZ=Asia/Shanghai \
+node e2e/remote-smoke.mjs
+```
+
+It covers navigation/input/click, uploads with non-ASCII names, downloads fetched
+back locally, screenshot, profile persistence across `manager.restart()`, and
+container/tunnel cleanup. Prefer a dedicated `WEBPILOT_REMOTE_BASE`/container/cdp
+port so it cannot collide with the live runtime.
+
 - The model-dependent step needs working `opencode-go` credentials; when they
   are absent, run `--no-agent` and treat the agent assertions as unverified.
 - Screenshots are headless Chrome captures; the live GUI on `:3080` is not

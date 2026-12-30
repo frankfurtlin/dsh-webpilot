@@ -3,6 +3,84 @@
 本文件记录 dsh-webpilot 对外可见的变化。`1.2.0` 及更早的提交历史见 `git log`。
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.14.0] — 2026-12-21
+
+### 改进
+
+- **远端容器生命周期**：不再用 `docker run --rm`。容器由插件显式 `docker rm -f`，消除每次空闲回收
+  在 dockerd 里留下的 `removal of container ... is already in progress` 竞态报错；异常退出时容器会留到
+  下次启动，先抓日志再清理，便于排查。
+- **远端可观测性**：`<baseDir>/logs/remote-browser.log` 追加启动/停止/失败事件（含原因、容器、版本），
+  停止前把 `docker logs --tail 120` 保存到 `<baseDir>/logs/last-chrome.log`；`status.remote` 新增
+  `logsDir`。DSH journal 里看不到插件日志时仍能在远端查。
+- **远端 profile 瘦身**：远端参数加 `--disable-component-update`；每次启动清理
+  `component_crx_cache`、`SODA`、`SODALanguagePacks`、`TranslateKit`、`WasmTtsEngine`、
+  `OnDeviceHeadSuggestModel`（3 天曾涨到 1.2G），不动 Cookies/Local Storage/IndexedDB 等登录数据。
+- 远端 e2e 增补缓存清理、生命周期日志与最后日志留存断言（38 项）；单测 34 项。
+
+## [1.13.0] — 2026-12-18
+
+这一版把浏览器运行时搬到另一台 Linux 主机（已接 tencentOS）：DSH 本机仍跑插件和 CDP 客户端，
+Chromium、profile、下载目录和上传暂存都在远端容器里。没有 `remote` 配置时仍是原来的本地 Chrome 路径。
+
+### 新增
+
+- **远端浏览器运行时**：`config.remote`（`host`/`user`/`port`/`baseDir`/`container`/`image`/`cdpPort`/`memory`/`cpus`）。
+  每次浏览器实例起一条 SSH ControlMaster（`-L` 本地回环端口 → 远端 CDP）和一个 Docker 容器；
+  容器挂载 `<baseDir>/{profile,downloads,uploads}` 到 `/profile`、`/downloads`、`/uploads`，
+  带 `--memory`/`--memory-swap`/`--cpus` 限额。`Browser.close` 优雅退出后再清理容器与隧道；
+  浏览器意外断开时清空会话状态、记 `restarts`/`lastExit`（`remote: true`），下一次调用重新起。
+- **上传文件桥**：`webpilot_upload` 仍收本机绝对路径；先通过同一 SSH 主连接把文件落到远端
+  `<baseDir>/uploads/<批次>/<序号>/<原文件名>`，再把容器内路径交给 `DOM.setFileInputFiles`。
+  单文件独立目录，保留空格/中文文件名；超过一天的旧上传目录在下次启动时清理。拖拽兜底仍在本机读字节注入，不依赖远端文件系统。
+- **下载文件桥**：`Browser.setDownloadBehavior` 指向容器 `/downloads`；完成后从远端 host 目录取回本机
+  `downloadsDir`，沿用去重命名，成功后删远端源文件；回执在取回前给 `state: fetching` 和 `remotePath`，取回后给本地 `path`。
+  远端取回失败记 `fetch-failed` + `error`，不会伪装成本地文件。
+- **`status` / `/health`**：新增 `remote` 块（host、端口、容器、镜像、远端 profile/downloads/uploads 路径、active）；
+  `profileDir` 在远端模式显示远端 host 路径，`downloadsDir` 仍是本机目录。
+- **远端镜像源码**：`remote/Dockerfile` + `remote/entrypoint.sh`（Debian 12 + Chromium 156；传参直接 `exec`，
+  只保留清理 `Default/Sessions` 和 standalone 默认参数）。容器强制 `LANG=C.UTF-8`：Chromium 在 C locale 下会把
+  非 ASCII 上传路径转成空文件（Chromium issue 40719293），中文/空格文件名现在能保留原名和字节。
+
+### 测试
+
+- `test/remote.test.mjs` 新增 7 条：配置归一化/校验、shell 引号、远端与本地 argv、未启动时的状态显示；
+  全套单测 34 条。
+- `e2e/remote-smoke.mjs`：真实 SSH + 远端容器上的 BrowserManager 冒烟，33 条（导航、输入、点击、上传中文名并读回字节、
+  下载取回、截图、重启后 cookie/localStorage、停止清理）；实测 33/33。
+- `e2e/routes-smoke.mjs`：在隔离 dev DSH 上以 remote 配置跑真实插件 HTTP 路由，23 条全过；健康检查兼容远端 profileDir。
+
+## [1.12.0] — 2026-12-18
+
+这一版来自 2026-12-18 连续测试 8 个 AI 视频站时的真实问题：浏览器被
+chrome-guard 反复按掉（`anon > 1500MB`），每次重启都丢标签页/登录中间态，
+而且已结束会话的标签页会一直占着内存，因为 `idleShutdownMinutes`
+只有在整个共享浏览器空闲时才会触发，另一个会话还在用就永远轮不到它。
+
+### 新增
+
+- **按会话回收空闲标签页**：新配置 `idleTabMinutes`（默认 30，0 关闭）。当浏览器里
+  有多个会话标签页时，超过 N 分钟没有工具调用的会话会被关闭并记住当前 URL；
+  最常使用的标签页和正在被面板观看的标签页始终保留，下一次调用按原 URL 重开。
+  关闭事件的 reason 是 `idle`，不丢 profile 登录态。
+- **`webpilot_status` 暴露浏览器退出信息**：新增 `idleTabMinutes`、`restarts`
+  （宿主进程启动以来被外部杀掉/崩溃的次数）和 `lastExit`（`{at, code, signal, expected}`）。
+  以前 Guard 杀完浏览器，agent 只能看到一个莫名的 `about:blank`。
+- **异常退出的收尾**：清理 `frames` / `refHomes` / `openTabs` / `dialogs` 等页面域
+  映射，避免进程活久了累积失效引用和弹窗条目。Chrome 异常退出打 warning。
+
+### 变更
+
+- `closeSession(..., {keepUrl:true})` 在关闭前读一次 `location.href`（1s 超时）再记住
+  URL。SPA 内部跳转不会更新会话记录里的旧的 `record.url`，此前 LRU 淘汰可能
+  重开成更早的页面。
+
+### 测试
+
+- 单测 27 条；`backend-smoke` **182** 条：新增空闲标签页回收（保留最新/被观看、
+  超时关闭、URL 恢复、不关最后一个）和 Chrome 被 SIGKILL 后的重启计数/退出
+  记录恢复四类断言。
+
 ## [1.11.0] — 2026-12-14
 
 这一版来自两轮真实无人值守任务（噜噜素材值守 12:00/18:00、每日签到 09:07）里卡住的地方。

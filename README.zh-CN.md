@@ -4,7 +4,7 @@
 
 **把浏览器搬进 DSH 宿主：每个会话一个标签页，AI 用 `webpilot_*` 工具操作，你在右侧栏实时看着并随时接手。**
 
-[![Version](https://img.shields.io/badge/version-1.10.0-blue)](package.json)
+[![Version](https://img.shields.io/badge/version-1.12.0-blue)](package.json)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 [English](README.md) · **简体中文**
@@ -20,6 +20,7 @@ dsh-webpilot 在 DSH 宿主里常驻一个 Chrome，每个会话在其中拥有�
 ## 功能
 
 - **每会话一个标签页**：同一个 Chrome、同一份 profile，页面状态按会话隔离，登录态共享。
+- **空闲标签页回收**：当别的会话还在使用共享浏览器时，某个会话超过 `idleTabMinutes`（默认 30 分钟）没有调用工具，它的标签页会被关闭并记住 URL，下一次调用原样重开；最新使用的标签页和正在被人观看的标签页始终保留。这样已结束会话的重页面不会一直占着内存。
 - **十一个工具**：`navigate` / `snapshot` / `click` / `type` / `press` / `scroll` / `screenshot` / `eval` / `status` / `ask_human` / `close`。
 
   其中四个是这轮实战踩坑后补的：
@@ -70,7 +71,7 @@ SSO 跳转、短信/邮箱验证码、扫码登录、图形验证码。WebPilot 
 
 | 工具 | 作用 |
 |---|---|
-| `webpilot_status` | 浏览器是否在跑、本会话标签页的 URL/标题、有没有待人工处理的动作 |
+| `webpilot_status` | 浏览器是否在跑、本会话标签页的 URL/标题、有没有待人工处理的动作；还带浏览器被外部杀掉的次数和最后一次退出原因 |
 | `webpilot_navigate` | 在本会话标签页打开网址（首次调用启动浏览器） |
 | `webpilot_snapshot` | 读页面：标题、URL、带编号的可交互元素（含 `box` 坐标、链接的绝对 `href`）、可见正文 |
 | `webpilot_click` | 按元素编号、可见文字或页面坐标点击，派发真实输入事件；**动作前预检**（被遮挡 / `disabled` / `[inert]` / 出视口就拒绝并点名遮挡者），**动作后断言**（`changed` / `navigated` / `mutations`） |
@@ -157,6 +158,7 @@ sudo systemd-run --unit=dsh-webpilot-uninstall --collect --property=Type=oneshot
     mode: headless              # auto | headed | headless
     viewport: 1440x900          # 页面视口，也是面板特效坐标系
     idleShutdownMinutes: 30     # 空闲回收；0 = 永不
+    idleTabMinutes: 30          # 回收其他会话的空闲标签页；最新/正在看的保留；0 = 关
     maxTabs: 16                 # 标签页上限，超了关最久未用的（下次调用按原 URL 重开）；0 = 不限
     effects: true               # 关掉则宿主不发 fx 事件
     effectLeadMs: 260           # 动作前给动画留的时间
@@ -175,6 +177,33 @@ sudo systemd-run --unit=dsh-webpilot-uninstall --collect --property=Type=oneshot
 而账号所在时区是 UTC+8 —— 出口 IP 在广州、浏览器却按 UTC 说话，是风控打分里最重的矛盾之一。
 配 `mode: auto` + Xvfb 后页面还能看到真实 `screen 1440x900`（headless 报 `800x600`）；`webgl` 需要
 SwiftShader 兜底（否则 headed 下 `getContext('webgl')` 直接是 `null`，比软件渲染更像机器人）。
+
+### 远端浏览器
+
+在 `config` 里加 `remote`，Chromium 就跑在另一台 Linux 主机上，DSH 和所有 `webpilot_*` 工具仍在本地：
+
+```yaml
+- id: webpilot
+  config:
+    remote:
+      host: 10.1.12.12
+      port: 2222
+      user: root
+      # 可选：baseDir=/srv/webpilot-remote, container=webpilot-remote,
+      # image=webpilot-remote:bookworm, cdpPort=9222, memory=2300m, cpus=1.5
+```
+
+远端需要 SSH 密钥登录、Docker，以及用 `remote/Dockerfile` 构建的 Chromium 镜像（Debian 12；CentOS 7 的
+glibc 跑不了新版 Chromium）。每个浏览器实例起一条 SSH ControlMaster（回环端口转发 CDP）和一个容器，
+挂载 `<baseDir>/{profile,downloads,uploads}` 到 `/profile`、`/downloads`、`/uploads`，停止浏览器时两者一起收掉。
+`webpilot_upload` 仍收本机绝对路径，插件把文件送到远端（保留原文件名，包括中文和空格）；下载会取回本机
+`downloadsDir`。远端模式固定 headless，`profileDir` 返回远端 host 的 profile 路径；去掉 `remote` 块即回退本地 Chrome。
+镜像入口每次启动清掉旧 tab 会话快照；容器强制 `LANG=C.UTF-8`，否则 Chromium 在 C locale 下会丢弃非 ASCII
+上传路径（Chromium issue 40719293）。远端 Chrome 还带 `--disable-component-update`，每次启动清理
+`<baseDir>/profile` 里不用的组件/语音/翻译缓存目录。插件自己管理容器（不用 Docker `--rm`），
+`<baseDir>/logs/remote-browser.log` 记录起停/失败，`<baseDir>/logs/last-chrome.log` 保留最后一次容器日志；
+`status.remote.logsDir` 给出这个目录。Cookies、Local State、Local Storage、IndexedDB 等登录数据不会被清理。
+
 
 ## 验收
 

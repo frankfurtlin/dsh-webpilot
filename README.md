@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-[![Version](https://img.shields.io/badge/version-1.10.0-blue)](package.json)
+[![Version](https://img.shields.io/badge/version-1.12.0-blue)](package.json)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Platform](https://img.shields.io/badge/DSH-DeepSeek%20Harness-5b5ef7)](https://github.com/frankfurtlin/dsh-pocket)
 
@@ -104,6 +104,7 @@ Override fields in the profile's patch layer. `config` replaces the whole key; i
     mode: headless              # auto | headed | headless
     viewport: 1440x900          # page viewport, also the effect coordinate space
     idleShutdownMinutes: 30     # stop Chrome after N idle minutes; 0 = never
+    idleTabMinutes: 30          # close other sessions' idle tabs; newest/watched stay; 0 = off
     maxTabs: 16                 # cap on open session tabs, LRU eviction; 0 = no cap
     effects: true               # false = the host stops emitting fx events
     effectLeadMs: 260           # time reserved for the animation before the action lands
@@ -128,6 +129,7 @@ The fields below are the ones worth knowing. The full list is `DEFAULT_CONFIG` i
 | `screencastQuality` / `screencastMaxWidth` | `60` / `1440` | Panel picture quality and stream width |
 | `askHumanTimeoutSeconds` | `600` | Default budget for `webpilot_ask_human` |
 | `idleShutdownMinutes` | `10` | Stop Chrome after N idle minutes; 0 keeps it alive |
+| `idleTabMinutes` | `30` | Close tabs of sessions idle for N minutes while another session keeps the browser alive. The newest tab and the watched tab are kept; a closed tab reopens at its last URL on the session's next call. `0` = off |
 | `downloadsDir` | `''` | Where downloads are written; empty = `<DSH_HOME>/webpilot/downloads`, next to the profile |
 | `maxTabs` | `16` | Cap on open session tabs. When a new session needs a tab and the cap is reached, the least recently used tab is closed and reopened at its last URL on the session's next call. `0` = no cap |
 | `autoStart` / `startTimeoutMs` | `false` / `20000` | Start with the host; wait for the DevTools endpoint |
@@ -139,9 +141,40 @@ The fields below are the ones worth knowing. The full list is `DEFAULT_CONFIG` i
 
 The installer reads `DSH_PROFILE_DIR` (default `~/.dsh/profiles/web`), `DSH_SERVICE` (default `deepseek-harness`), and `DSH_WEB_HOST` / `DSH_WEB_PORT` (default `127.0.0.1:3080`). The plugin reads `DSH_HOME`.
 
+### Remote browser runtime
+
+Set `remote` to run Chromium on another Linux host over SSH while DSH and every WebPilot tool stay here:
+
+```yaml
+- id: webpilot
+  config:
+    remote:
+      host: 10.1.12.12
+      port: 2222
+      user: root
+      # optional: baseDir=/srv/webpilot-remote, container=webpilot-remote,
+      # image=webpilot-remote:bookworm, cdpPort=9222, memory=2300m, cpus=1.5
+```
+
+The remote host needs SSH key auth, Docker, and the Chromium image built from `remote/Dockerfile`
+(Debian 12 — CentOS 7's glibc is too old for current Chromium). Each browser instance opens an SSH
+ControlMaster with a loopback CDP forward and starts one container mounting
+`<baseDir>/{profile,downloads,uploads}` at `/profile`, `/downloads`, `/uploads`; stopping the browser
+closes both. `webpilot_upload` still takes local paths and stages the files remotely (keeping names,
+including non-ASCII); downloads are pulled back into `downloadsDir`. Remote mode is always headless and
+`profileDir` reports the remote host profile. Remove the `remote` block to return to local Chrome.
+The image's entrypoint clears stale tab-session snapshots on every start; `LANG=C.UTF-8` is forced
+because Chromium otherwise drops non-ASCII upload paths (Chromium issue 40719293). Remote Chrome also
+runs with `--disable-component-update`; each start prunes the unused component/speech/translate
+directories from `<baseDir>/profile`. The plugin owns the container without Docker's `--rm`, so
+`<baseDir>/logs/remote-browser.log` keeps a small start/stop/failure record and
+`<baseDir>/logs/last-chrome.log` holds the last container log capture. `status.remote.logsDir` exposes
+that directory; login data (Cookies, Local State, Local Storage, IndexedDB) is never pruned.
+
 ## DSH compatibility
 
 The panel HTTP routes and the `/stream` WebSocket upgrade share DSH's login gate: `connection.requestRejection(req)` on DSH ≤ 0.3, and `connection.isTrustedRequest(req)` followed by `connection:authentication.authenticate(req)` on DSH 0.4+ (read lazily with `ctx.get('connection:authentication', false)`). Untrusted Host/Origin gets 403, an unauthenticated request gets 401, and missing services or a failed check are rejected with 401.
+
 
 ## What it doesn't do
 
@@ -149,7 +182,7 @@ The panel HTTP routes and the `/stream` WebSocket upgrade share DSH's login gate
 - It cannot pass a silent bot wall. A person can solve an interactive challenge in the panel, but a managed challenge that never shows a human-solvable step is a hard stop (for example `zh.minecraft.wiki`), and the plugin reports it instead of pretending.
 - It does not isolate identities. Sessions are isolated by page state, not by login: all sessions share one profile and therefore one set of logins. That is the product, and also its main risk.
 - It does not keep the browser running forever. Chrome stops after `idleShutdownMinutes` (default 10) and open tabs go with it; the profile and logins stay.
-- It does not keep every tab open. Open tabs are capped by `maxTabs` (default 16); the least recently used one is closed when a new session needs a tab, and it comes back at its last URL. Without a cap the count only rises — one host reached ~340 tabs / 330 Chrome processes and swapped itself into a load average of 204.
+- It does not keep every tab open. Open tabs are capped by `maxTabs` (default 16); the least recently used one is closed when a new session needs a tab, and it comes back at its last URL. In addition, `idleTabMinutes` (default 30) closes a session's tab after that many minutes without a tool call while other sessions keep the browser active; the newest and watched tabs are kept. Without these the count only rises — one host reached ~340 tabs / 330 Chrome processes and swapped itself into a load average of 204.
 - It cannot see a long page at once. `snapshot` truncates text (4000 characters by default) and lists at most 80 elements, so long pages need scrolling or a second snapshot.
 - It cannot inject tools into old sessions. Tools are published per session; sessions created before installation may not see `webpilot_*` until they are restarted.
 

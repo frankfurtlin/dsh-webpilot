@@ -1426,6 +1426,96 @@ async function main() {
       await rm(capDir, { recursive: true, force: true })
     }
 
+    // ------------------------------------------------------- idle tabs
+    // A finished DSH session's tab must not pin a heavy page forever just
+    // because another session keeps the shared browser active. The newest and
+    // watched tabs survive; the oldest idle tab closes and reopens at its URL.
+    const idleDir = await mkdtemp(join(tmpdir(), 'webpilot-smoke-idle-'))
+    const idleEvents = []
+    const idle = new BrowserManager({
+      config: {
+        browserPath: CHROME,
+        profileDir: idleDir,
+        mode: 'headless',
+        windowSize: '1280x800',
+        viewport: '1280x800',
+        startUrl: 'about:blank',
+        idleShutdownMinutes: 0,
+        idleTabMinutes: 1,
+        effects: false,
+      },
+      logger: makeLogger('idle'),
+      onFx: () => {},
+      onEvent: (event) => idleEvents.push(event),
+    })
+    try {
+      await idle.ensureSession('idle-1')
+      await idle.navigate('idle-1', 'https://example.com/')
+      await idle.ensureSession('idle-2')
+      await idle.ensureSession('idle-3')
+      const staleAt = Date.now() - 2 * 60_000
+      idle.session('idle-1').lastUsedAt = staleAt
+      idle.session('idle-2').lastUsedAt = staleAt
+      idle.session('idle-3').lastUsedAt = Date.now()
+      idle.setWatched('idle-2')
+
+      const reaped = await idle.reapIdleSessions()
+      check('idle reaper closes exactly the old unwatched tab', reaped === 1, String(reaped))
+      check('the newest tab survives idle reaping', idle.session('idle-3') !== undefined)
+      check('the watched tab survives idle reaping', idle.session('idle-2') !== undefined)
+      check('the old tab is gone', idle.session('idle-1') === undefined)
+      const idleClosed = idleEvents.filter((event) => event.type === 'session-closed' && event.reason === 'idle')
+      check('idle close uses its own event reason', idleClosed.length === 1 && idleClosed[0].sessionId === 'idle-1', JSON.stringify(idleClosed))
+
+      const reopenedIdle = await idle.ensureSession('idle-1')
+      check('an idle-reaped session reopens at its last page', String(reopenedIdle.url).startsWith('https://example.com'), String(reopenedIdle.url))
+
+      await idle.closeSession('idle-2')
+      await idle.closeSession('idle-3')
+      idle.session('idle-1').lastUsedAt = staleAt
+      const last = await idle.reapIdleSessions()
+      check('the reaper never closes the last remaining tab', last === 0 && idle.session('idle-1') !== undefined)
+    } finally {
+      await idle.stop({ keepProfile: false }).catch(() => {})
+      await rm(idleDir, { recursive: true, force: true })
+    }
+
+    // ---------------------------------------------------- unexpected exit
+    // Guard kills and crashes look like an ordinary about:blank next call
+    // unless status carries the restart count and the exit that caused it.
+    const crashDir = await mkdtemp(join(tmpdir(), 'webpilot-smoke-crash-'))
+    const crash = new BrowserManager({
+      config: {
+        browserPath: CHROME,
+        profileDir: crashDir,
+        mode: 'headless',
+        windowSize: '1280x800',
+        viewport: '1280x800',
+        startUrl: 'about:blank',
+        idleShutdownMinutes: 0,
+        effects: false,
+      },
+      logger: makeLogger('crash'),
+      onFx: () => {},
+      onEvent: () => {},
+    })
+    try {
+      await crash.ensureSession('crash-1')
+      await crash.navigate('crash-1', 'https://example.com/')
+      crash.chrome.kill('SIGKILL')
+      for (let attempt = 0; attempt < 50 && crash.chrome !== undefined; attempt += 1) await sleep(100)
+      const down = await crash.status()
+      check('status reports the Chrome exit', down.running === false && down.lastExit?.expected === false, JSON.stringify(down.lastExit))
+      check('an unexpected exit increments the restart counter', down.restarts === 1, String(down.restarts))
+      const reopenedCrash = await crash.ensureSession('crash-1')
+      check('a session reopens after an unexpected browser exit', String(reopenedCrash.url).startsWith('https://example.com/'), String(reopenedCrash.url))
+      const up = await crash.status()
+      check('status keeps the restart count after restart', up.running === true && up.restarts === 1, String(up.restarts))
+    } finally {
+      await crash.stop({ keepProfile: false }).catch(() => {})
+      await rm(crashDir, { recursive: true, force: true })
+    }
+
     // --------------------------------------------------------------- teardown
     await manager.closeSession(SESSION)
     check('session tab closed', manager.session(SESSION) === undefined)
