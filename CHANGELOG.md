@@ -3,6 +3,87 @@
 本文件记录 dsh-webpilot 对外可见的变化。`1.2.0` 及更早的提交历史见 `git log`。
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.15.0] — 2026-12-30
+
+这一版来自 135 个 webpilot 会话、40,303 次工具调用与 36,051 次模型请求的实测：模型回合和
+上下文才是大头，工具自身的毫秒不是。因此重点从“把点击再加速一点”转为减少一次模型往返、
+减少每次请求携带的 schema/页面文本，并补齐诊断与运行安全能力。
+
+### 性能与上下文
+
+- **导航预算化与精简回执**：`navigate` 的 load 等待默认从 30s 降到 8s（`navigateTimeoutMs`，
+  可按调用传 `timeoutMs`）；返回 `{url,title,readyState,loading,incomplete,elapsedMs}` 和
+  可选 `state`，不再把完整 status（UA、profile、端口等）塞进上下文。超时明确标
+  `loading/incomplete`，不再假装成功。
+- **等待默认值**：`webpilot_wait` 默认 5s（上限仍 120s），超时结果带改用 snapshot 的提示。
+- **快照瘦身**：`includeLinks` 默认关闭（约省链接密集页 13% 输出）；新增 `mode:compact`
+  和 `mode:diff`（按稳定 ref 比对整页 inventory 与正文行）。快照首次加载完整 inventory
+  只留在宿主用于 diff/自愈，不返回给模型。
+- **动作回执（A0）**：`navigate` 始终附带 compact 首屏/增量 `state`；`click`/`type` 仅在页面变化时附带 compact `state`（增量元素 + 文本行，限幅）。可设 `actionReceipts: "off"`，也可按 session/preset 覆盖，便于做 A/B。
+- **批量动作**：新增 `webpilot_batch`，一次调用顺序执行最多 20 个自包含动作
+  （click/type/press/scroll/wait/drag），任一步失败即停；不包含 navigate/eval/screenshot/upload，
+  复用同一套权限与安全闸。
+- **稳定 ref 自愈**：click/type 的 ref 失效时，只有同一文档、同一 frame/href、同 tag + role/name 且最近行/容器文本、子位置都一致且唯一的目标才自动重解析一次（结果标 `resolvedFrom`）；上下文变化或多个候选只列 ref，不猜。
+
+### 诊断与观测
+
+- **`webpilot_diagnostics`**：捕获 console/exception、网络响应/加载失败，以及轻量性能
+  指标（导航计时、资源字节、paint、堆/节点/布局/脚本耗时）。不采集 headers、body、cookie；
+  URL 默认去掉 query/hash，凭据样式文本自动打码；`includeQuery:true` 仍隐藏敏感 query。
+  这是性能快照，不是完整 Chrome trace 文件。
+- **截图选项**：`webpilot_screenshot` 支持 `jpeg`/`webp`、`quality`、`clipX/Y/Width/Height`、
+  `maxWidth/maxHeight`、`scale`；`fullPage` 现在按内容尺寸裁切。新增 `diagnostics` 工具后工具
+  总数为 19，但总 schema 从 17 个工具的 16.3k 字符压到约 12.2k，顶层描述合计减半。
+- **遥测**：`/health` 附带每工具调用数、错误类型、耗时中位/P95、输出字符，以及 eval 审批、
+  导航不完整次数和回执纳入统计（`telemetry:false` 可关）。
+
+### 运行与策略
+
+- **eval 审批按会话/预设覆盖**：新增 `overrides.sessions` / `overrides.presets`，可覆盖
+  `evalPolicy`、`evalApprovalTimeoutSeconds`、`navigateTimeoutMs`、`waitDefaultTimeoutMs`、
+  `actionReceipts`、`snapshotLinks` 等。默认审批窗口 60s → 15s；面板没有连接本会话时
+  （短暂 grace 后）快速失败，不再让无人值守空等。
+- **特效前置按观看者判断**：只有 `watchedSessionId` 是当前会话时才等待 `effectLeadMs`；
+  后台会话仍发 fx 但不为无人观看的动画拖慢动作。
+- **共享 profile 租约**：本地用 `profile.lock`（pid 存活判断，清理死锁），远端用
+  `<baseDir>/browser.lock`（1 分钟心跳、5 分钟过期）；第二个实例看到活跃租约直接拒绝
+  `PROFILE_IN_USE`，不会误杀正在运行的远端容器。`profileLock:false` 可关。
+- **attach 模式**：`attachPort` 可连接到环回 CDP 端口上的已有 Chrome/Chromium；WebPilot
+  只 attach，不启动、不关闭用户浏览器，`stop()` 只 detach（profile 也不会被删）。
+  **需要 Chrome 较新版本时，用独立 `--user-data-dir` + `--remote-debugging-port` 启动 attach 目标。**
+- **值守预热**：`warmupTimes: ["05:50", ...]`（宿主本地时间）每天定时 `ensureBrowser()`；
+  空闲回收仍生效，避免错过任务后永久常驻。
+- **browser-use 技能随包安装**：`skills/browser-use/SKILL.md` 补齐原先缺失的路由技能；
+  `install.sh` 自动把 `$DSH_HOME/skills/browser-use` 指向插件包（不覆盖用户自建的真实目录或指向他人的有效软链），
+  `uninstall.sh` 只在链接指向本插件时移除。
+- **上传路径白名单**：`webpilot_upload` 新增 `uploadRoots`；空值使用保守默认
+  （`~/workspace`、`~/Downloads` 与下载目录），不再接受任意本机绝对路径。`.ssh`/`.aws`/
+  DSH_HOME（下载目录除外）/Chrome profile/`.env*`/私钥凭据/系统目录等敏感路径即使位于
+  允许根内也拒绝，软链先解析 realpath 再校验。上传仍无大小上限（待产品决策）。
+- **CDP Origin 收紧**：本地与远端 Chromium 启动参数移除 `--remote-allow-origins=*`
+  （Node CDP 客户端握手不带 Origin；已用真实 Chromium 验证连接与上传路径）。
+
+### 修复
+
+- `diagnostics` 内部环形缓冲属性与同名方法冲突的问题（曾导致 `manager.diagnostics` 不可用）。
+- 远端租约的 shell 分支 `else; if` 语法错误（会把所有启动都误报成 profile 占用）。
+- 远端租约先以 fresh/心跳语义解决启动竞态，避免正常重启被旧容器锁死。
+- 精简后的 `navigate` 仍记录落地 `record.url`/`lastUrls`：此前不再调用 `status()` 会让崩溃重启、
+  空闲回收后的 tab 重开丢失当前页，回到 about:blank。
+
+### 测试
+
+- 单测增至 **89 项**（`npm test`）：新增策略覆盖、遥测、租约、warmup、diff 算法、脱敏、
+  上传路径白名单/敏感路径/软链逃逸、特效前置、工具批量/回执/审批快速失败（含 deny 优先于
+  已有授权、面板 grace 与超时）与 schema 预算。
+- `e2e/remote-smoke.mjs` 在 tencentOS 远端真 Chromium 上 **72 项全过**，新增覆盖：
+  导航精简回执、console/network 诊断与脱敏、链接开关、diff、动作回执、batch、eval 无面板
+  快速失败、截图 clip/缩放/webp、stale 唯一/多候选自愈、列表删行后同名邻居不误点、远端租约
+  冲突、attach 模式。
+- `e2e/backend-smoke.mjs` 经 remote-browser-run 在 tencentOS 容器真 Chromium 上 **182 项全过**：
+  已同步新的导航回执、观看者前置与 `includeLinks` 测试；读特效断言改用屏内按钮，避免依赖
+  example.com 当前布局。
+
 ## [1.14.0] — 2026-12-21
 
 ### 改进

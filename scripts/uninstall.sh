@@ -16,6 +16,8 @@ LOG="$PLUGIN_DIR/scripts/install.log"
 PKG="$PROFILE_DIR/package.json"
 BACKUP="$PROFILE_DIR/package.json.webpilot.bak"
 LINK="$PROFILE_DIR/node_modules/dsh-webpilot"
+DSH_HOME_DIR="${DSH_HOME:-$HOME/.dsh}"
+SKILL_LINK="${DSH_HOME_DIR}/skills/browser-use"
 PURGE=0
 
 [ "${1:-}" = "--purge" ] && PURGE=1
@@ -46,6 +48,10 @@ NODE
 
 rm -f "$LINK"
 say "removed $LINK"
+if [ -L "$SKILL_LINK" ] && [ "$(readlink "$SKILL_LINK")" = "$PLUGIN_DIR/skills/browser-use" ]; then
+  rm -f "$SKILL_LINK"
+  say "removed skill link $SKILL_LINK"
+fi
 
 if [ "$PURGE" -eq 1 ]; then
   rm -rf "${DSH_HOME_DIR}/webpilot/profile"

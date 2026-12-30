@@ -117,6 +117,10 @@ async function main() {
     onFx: makeFxSink(fx),
     onEvent: () => {},
   })
+  // A panel is watching this session in these effect-timing assertions.
+  // Background sessions intentionally skip the visual lead (covered below by
+  // the no-watcher path in the unit tests).
+  manager.setWatched(SESSION)
   let stopped = false
   try {
     // ---------------------------------------------------------- launch + UA
@@ -161,6 +165,25 @@ async function main() {
     const pageInfo = JSON.parse(await manager.evaluate(SESSION, 'JSON.stringify({ url: location.href, title: document.title })'))
     check('page really loaded example.com', pageInfo.url.startsWith('https://example.com') && /Example Domain/.test(pageInfo.title), JSON.stringify(pageInfo))
 
+    // The reading effect must carry both element and text boxes, and whether an
+    // element is on-screen depends on the live page layout. example.com put its
+    // only link at y=804 in a 1280x800 viewport (just below the fold), so add a
+    // fixed on-screen control for this assertion instead of depending on the
+    // external page. The plugin itself never injects anything into a page — this
+    // only exists inside the smoke page and is reused by the click test below.
+    await manager.evaluate(
+      SESSION,
+      `(() => {
+        const button = document.createElement('button');
+        button.id = 'webpilot-smoke-button';
+        button.textContent = 'Smoke Click';
+        button.style.cssText = 'position:fixed;left:40px;top:80px;z-index:2147483647;padding:8px 16px';
+        button.addEventListener('click', () => { window.__webpilotSmokeClicks = (window.__webpilotSmokeClicks ?? 0) + 1 });
+        document.body.append(button);
+        return 'appended';
+      })()`,
+    )
+
     // -------------------------------------------------------------- snapshot
     const readMark = fx.length
     const snapshot = await manager.snapshot(SESSION, { maxChars: 2500 })
@@ -196,21 +219,8 @@ async function main() {
     check('read effect box count is bounded', readBoxes.length > 0 && readBoxes.length <= 80, `boxes=${readBoxes.length}`)
 
     // ----------------------------------------------------------------- click
-    // Test fixture: a same-page button so the click assertion cannot depend on
-    // the network. The plugin itself never injects anything into a page — this
-    // only exists inside the smoke page.
-    await manager.evaluate(
-      SESSION,
-      `(() => {
-        const button = document.createElement('button');
-        button.id = 'webpilot-smoke-button';
-        button.textContent = 'Smoke Click';
-        button.style.cssText = 'position:fixed;left:40px;top:80px;z-index:2147483647;padding:8px 16px';
-        button.addEventListener('click', () => { window.__webpilotSmokeClicks = (window.__webpilotSmokeClicks ?? 0) + 1 });
-        document.body.append(button);
-        return 'appended';
-      })()`,
-    )
+    // The same-page button injected above keeps the click assertion independent
+    // of the network and of example.com's layout.
     const inventory = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 60 })
     const target = inventory.elements.find((element) => element.label === 'Smoke Click')
     check('injected button appears in the element inventory', target !== undefined, `elements=${inventory.elements.length}`)
@@ -271,7 +281,7 @@ async function main() {
         return 'ok';
       })()`,
     )
-    const hrefSnapshot = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 40 })
+    const hrefSnapshot = await manager.snapshot(SESSION, { maxChars: 0, maxElements: 40, includeLinks: true })
     const hrefTarget = hrefSnapshot.elements.find((element) => element.label === 'Href Probe')
     check(
       'snapshot exposes absolute href on links',

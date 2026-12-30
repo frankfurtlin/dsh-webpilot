@@ -23,12 +23,50 @@ BACKUP="$PROFILE_DIR/package.json.webpilot.bak"
 JAR="$(mktemp /tmp/webpilot-cookies.XXXXXX)"
 PKG="$PROFILE_DIR/package.json"
 LINK="$PROFILE_DIR/node_modules/dsh-webpilot"
+DSH_HOME_DIR="${DSH_HOME:-$HOME/.dsh}"
+SKILL_LINK="$DSH_HOME_DIR/skills/browser-use"
+OLD_SKILL_TARGET=""
+SKILL_LINKED=0
 
 mkdir -p "$(dirname "$LOG")"
 exec >>"$LOG" 2>&1
 
 say() { printf '%s  %s\n' "$(date -Is)" "$*"; }
 fail() { say "FAILED: $*"; }
+
+ROLLBACK_ARMED=0
+
+rollback_skill() {
+  [ "${SKILL_LINKED:-0}" -eq 1 ] || return 0
+  if [ -n "${OLD_SKILL_TARGET:-}" ]; then
+    ln -sfn "$OLD_SKILL_TARGET" "$SKILL_LINK" || say "could not restore skill link $SKILL_LINK"
+  else
+    rm -f "$SKILL_LINK"
+  fi
+}
+
+# One EXIT trap covers every failure after the backup exists: manifest edit,
+# module link, skill link, service restart and the health check. Earlier
+# failures have nothing to undo and leave ROLLBACK_ARMED=0.
+rollback_install() {
+  rm -f "$JAR"
+  [ "${ROLLBACK_ARMED:-0}" -eq 1 ] || return 0
+  ROLLBACK_ARMED=0
+  say "rolling back profile manifest and links ..."
+  if [ -f "$BACKUP" ]; then
+    cp -p "$BACKUP" "$PKG" || say "FAILED to restore $PKG from $BACKUP"
+  fi
+  if [ -n "${OLD_LINK_TARGET:-}" ]; then
+    ln -sfn "$OLD_LINK_TARGET" "$LINK" || say "FAILED to restore module link $LINK"
+  else
+    rm -f "$LINK"
+  fi
+  rollback_skill
+  systemctl restart "$SERVICE" || say "systemctl restart returned non-zero during rollback"
+  say "rollback done; service state: $(systemctl is-active "$SERVICE" 2>/dev/null || echo unknown)"
+  say "==================== install rolled back ===================="
+}
+trap rollback_install EXIT
 
 say "==================== install start (pid $$) ===================="
 # The service runs on one specific Node build (nvm). systemd's own PATH may
@@ -45,7 +83,7 @@ fi
 
 # ---------------------------------------------------------------- preflight
 [ "$(id -u)" -eq 0 ] || { fail "must run as root"; exit 2; }
-for f in package.json lib/index.js lib/client.js cordis.patch.yml; do
+for f in package.json lib/index.js lib/client.js cordis.patch.yml skills/browser-use/SKILL.md; do
   [ -f "$PLUGIN_DIR/$f" ] || { fail "missing $PLUGIN_DIR/$f"; exit 2; }
 done
 "$NODE_BIN" --check "$PLUGIN_DIR/lib/index.js" || { fail "lib/index.js has a syntax error"; exit 3; }
@@ -63,6 +101,7 @@ else
 fi
 OLD_LINK_TARGET=""
 [ -L "$LINK" ] && OLD_LINK_TARGET="$(readlink "$LINK")"
+ROLLBACK_ARMED=1
 
 # ---------------------------------------------------------------- manifest
 # dependencies["dsh-webpilot"] = "link:<path-to-checkout>"
@@ -94,6 +133,22 @@ rm -f "$LINK"
 ln -s "$PLUGIN_DIR" "$LINK" || { fail "cannot link $LINK"; exit 6; }
 say "linked $LINK -> $PLUGIN_DIR"
 
+# ---------------------------------------------------------------- skill link
+# The browser-use routing skill lives in this package; DSH discovers skills in
+# $DSH_HOME/skills. Never clobber a real directory the user maintains there.
+if [ -L "$SKILL_LINK" ]; then OLD_SKILL_TARGET="$(readlink "$SKILL_LINK")"; fi
+if [ -L "$SKILL_LINK" ] && [ "$OLD_SKILL_TARGET" != "$PLUGIN_DIR/skills/browser-use" ] && [ -e "$SKILL_LINK" ]; then
+  # A valid symlink to someone else's skill is user-managed: never replace it.
+  say "skill path is a symlink to another target; leaving it untouched: $SKILL_LINK -> $OLD_SKILL_TARGET"
+elif [ -e "$SKILL_LINK" ] && [ ! -L "$SKILL_LINK" ]; then
+  say "skill path exists and is not a symlink; leaving it untouched: $SKILL_LINK"
+else
+  mkdir -p "$(dirname "$SKILL_LINK")" || { fail "cannot create skill directory for $SKILL_LINK"; exit 7; }
+  SKILL_LINKED=1
+  ln -sfn "$PLUGIN_DIR/skills/browser-use" "$SKILL_LINK" || { fail "cannot link skill $SKILL_LINK"; exit 7; }
+  say "linked skill $SKILL_LINK -> $PLUGIN_DIR/skills/browser-use"
+fi
+
 # ---------------------------------------------------------------- restart
 say "restarting $SERVICE ..."
 systemctl restart "$SERVICE" || { fail "systemctl restart returned non-zero"; }
@@ -107,10 +162,6 @@ for _ in $(seq 1 120); do
 done
 if [ "$UP" -ne 1 ]; then
   fail "service did not answer on $BASE within 120s — rolling back"
-  cp -p "$BACKUP" "$PKG"
-  if [ -n "$OLD_LINK_TARGET" ]; then ln -sfn "$OLD_LINK_TARGET" "$LINK"; else rm -f "$LINK"; fi
-  systemctl restart "$SERVICE"
-  say "rollback done; service state: $(systemctl is-active "$SERVICE")"
   exit 10
 fi
 say "service answered: HTTP $code"
@@ -184,13 +235,9 @@ fs.writeFileSync(out, JSON.stringify({
 NODE
   say "result: $PLUGIN_DIR/scripts/install-result.json"
   say "==================== install done ===================="
+  ROLLBACK_ARMED=0
   exit 0
 fi
 
 fail "health check got HTTP $HEALTH_CODE — plugin not serving; rolling back"
-cp -p "$BACKUP" "$PKG"
-if [ -n "$OLD_LINK_TARGET" ]; then ln -sfn "$OLD_LINK_TARGET" "$LINK"; else rm -f "$LINK"; fi
-systemctl restart "$SERVICE"
-say "rollback done; service state: $(systemctl is-active "$SERVICE")"
-say "==================== install rolled back ===================="
 exit 11
