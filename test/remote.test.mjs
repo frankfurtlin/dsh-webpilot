@@ -77,6 +77,7 @@ test('remote argv uses the container profile/CDP and keeps browser-visible setti
   assert.ok(args.includes('--remote-debugging-port=9222'))
   assert.ok(args.includes('--headless=new'))
   assert.ok(args.includes('--remote-debugging-address=127.0.0.1'))
+  assert.ok(!args.some((arg) => arg.startsWith('--remote-allow-origins')), 'no wildcard Origin allowlist')
   assert.ok(args.includes('--disable-component-update'))
   assert.ok(args.includes('--no-sandbox'))
   assert.ok(args.includes('--user-agent=Mozilla/5.0 Chrome/156.0.0.0 Safari/537.36'))
@@ -95,6 +96,7 @@ test('local argv is unchanged: no remote debugging address or forced container p
   assert.ok(args.includes('--remote-debugging-port=1234'))
   assert.ok(args.includes('--headless=new'))
   assert.equal(args.includes('--remote-debugging-address=127.0.0.1'), false)
+  assert.ok(!args.some((arg) => arg.startsWith('--remote-allow-origins')), 'no wildcard Origin allowlist')
   assert.equal(args.includes('--disable-component-update'), false)
 })
 

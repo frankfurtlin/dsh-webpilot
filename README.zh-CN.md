@@ -165,6 +165,7 @@ sudo systemd-run --unit=dsh-webpilot-uninstall --collect --property=Type=oneshot
     lazyTools: false            # true = 由 browser-use 技能开闸后才发布工具
     evalPolicy: ask             # ask = 每个会话第一次 webpilot_eval 要人批准；allow / deny
     allowedHosts: []            # 导航白名单（含子域）；空 = 不限制；跳出去会被关掉并报错
+    uploadRoots: []             # 上传允许目录；空 = ~/workspace、~/Downloads、downloadsDir；敏感路径仍拒绝
     languages: 'zh-CN,zh,en'    # 空 = 沿用宿主；非空则加 --lang / --accept-lang
     timezone: 'Asia/Shanghai'   # 空 = 沿用宿主；非空则注入 Chrome 进程的 TZ
     extraArgs:                  # 追加启动参数，例如无 GPU 机器的软件渲染兜底
@@ -196,7 +197,7 @@ SwiftShader 兜底（否则 headed 下 `getContext('webgl')` 直接是 `null`，
 远端需要 SSH 密钥登录、Docker，以及用 `remote/Dockerfile` 构建的 Chromium 镜像（Debian 12；CentOS 7 的
 glibc 跑不了新版 Chromium）。每个浏览器实例起一条 SSH ControlMaster（回环端口转发 CDP）和一个容器，
 挂载 `<baseDir>/{profile,downloads,uploads}` 到 `/profile`、`/downloads`、`/uploads`，停止浏览器时两者一起收掉。
-`webpilot_upload` 仍收本机绝对路径，插件把文件送到远端（保留原文件名，包括中文和空格）；下载会取回本机
+`webpilot_upload` 仍收本机绝对路径（须在 `uploadRoots` 内，默认 `~/workspace`、`~/Downloads` 与下载目录），插件把文件送到远端（保留原文件名，包括中文和空格）；下载会取回本机
 `downloadsDir`。远端模式固定 headless，`profileDir` 返回远端 host 的 profile 路径；去掉 `remote` 块即回退本地 Chrome。
 镜像入口每次启动清掉旧 tab 会话快照；容器强制 `LANG=C.UTF-8`，否则 Chromium 在 C locale 下会丢弃非 ASCII
 上传路径（Chromium issue 40719293）。远端 Chrome 还带 `--disable-component-update`，每次启动清理

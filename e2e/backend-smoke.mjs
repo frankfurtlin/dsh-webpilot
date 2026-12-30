@@ -108,6 +108,7 @@ async function main() {
       snapshotMaxChars: 4000,
       maxElements: 60,
       downloadsDir: join(profileDir, 'downloads'),
+      uploadRoots: [tmpdir()],
       idleShutdownMinutes: 0,
       effectLeadMs: LEAD_MS,
       effects: true,

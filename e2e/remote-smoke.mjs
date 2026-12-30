@@ -104,6 +104,7 @@ async function main() {
       mode: 'headless',
       profileDir,
       downloadsDir,
+      uploadRoots: [work],
       windowSize: '1280x800',
       viewport: '1280x800',
       languages: 'zh-CN,zh,en',

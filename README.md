@@ -131,6 +131,7 @@ The fields below are the ones worth knowing. The full list is `DEFAULT_CONFIG` i
 | `idleShutdownMinutes` | `10` | Stop Chrome after N idle minutes; 0 keeps it alive |
 | `idleTabMinutes` | `30` | Close tabs of sessions idle for N minutes while another session keeps the browser alive. The newest tab and the watched tab are kept; a closed tab reopens at its last URL on the session's next call. `0` = off |
 | `downloadsDir` | `''` | Where downloads are written; empty = `<DSH_HOME>/webpilot/downloads`, next to the profile |
+| `uploadRoots` | `[]` | Directories `webpilot_upload` may read (absolute; `~/` expands). Empty = `~/workspace`, `~/Downloads` and `downloadsDir`. Sensitive paths are still refused; no upload size cap (product decision pending) |
 | `maxTabs` | `16` | Cap on open session tabs. When a new session needs a tab and the cap is reached, the least recently used tab is closed and reopened at its last URL on the session's next call. `0` = no cap |
 | `autoStart` / `startTimeoutMs` | `false` / `20000` | Start with the host; wait for the DevTools endpoint |
 | `effects` / `effectLeadMs` / `lazyTools` | `true` / `260` / `false` | Panel effects, their lead time, tool gating |
@@ -160,8 +161,9 @@ The remote host needs SSH key auth, Docker, and the Chromium image built from `r
 (Debian 12 — CentOS 7's glibc is too old for current Chromium). Each browser instance opens an SSH
 ControlMaster with a loopback CDP forward and starts one container mounting
 `<baseDir>/{profile,downloads,uploads}` at `/profile`, `/downloads`, `/uploads`; stopping the browser
-closes both. `webpilot_upload` still takes local paths and stages the files remotely (keeping names,
-including non-ASCII); downloads are pulled back into `downloadsDir`. Remote mode is always headless and
+closes both. `webpilot_upload` still takes local paths (must resolve inside `uploadRoots`; default
+`~/workspace`, `~/Downloads` and the downloads directory) and stages the files remotely (keeping
+names, including non-ASCII); downloads are pulled back into `downloadsDir`. Remote mode is always headless and
 `profileDir` reports the remote host profile. Remove the `remote` block to return to local Chrome.
 The image's entrypoint clears stale tab-session snapshots on every start; `LANG=C.UTF-8` is forced
 because Chromium otherwise drops non-ASCII upload paths (Chromium issue 40719293). Remote Chrome also

@@ -30,10 +30,10 @@
 - 每个 `webpilot_*` 工具只操作调用会话自己的 tab（会话 id 来自 `exec.agent.id`）；无会话调用报错，不回落到共享页面。
 - `webpilot_eval` 默认 `ask`，每会话首次执行前需面板中的人批准；`deny` 拒绝，`allow` 才跳过；无人面板时默认拒绝。`evalPolicy`/批准状态的有效范围不得被静默扩大。
 - `allowedHosts` 非空时，`webpilot_navigate`（含 `newTab`）只允许名单主机/子域，并在导航落地后复查一次。它不覆盖点击/页面脚本跳转/子资源/eval，也不是全局限网策略——不要把文档或报错写成"已限制所有出网"。
-- CDP 只绑定环回（本地 Chrome 默认；远端显式 `127.0.0.1` 并经 SSH 隧道）；不得开放到非环回。`--remote-allow-origins=*` 的现状见威胁模型。
+- CDP 只绑定环回（本地 Chrome 默认；远端显式 `127.0.0.1` 并经 SSH 隧道）；不得开放到非环回，也不得加回 `--remote-allow-origins=*`。CDP 客户端（Node 内置 WebSocket）握手不带 Origin。
 - 共享 profile（默认 `$DSH_HOME/webpilot/profile`）与远端 `<baseDir>/profile` 是真实登录态：不进仓库、日志、错误信息或模型上下文；卸载默认保留，`--purge` 只覆盖本地默认 profile。
 - 特效只画在面板自己的 canvas/DOM，不注入被访问页面；面板 WS 只接受白名单消息，不新增任意脚本/eval 通道。
-- 上传（任意本机可读绝对路径）与下载（页面可控文件名写入下载目录）是明示的高风险能力；改动其范围、路径或审批语义时要同步威胁模型。
+- 上传只允许 `uploadRoots`（默认 `~/workspace`、`~/Downloads` 与 `downloadsDir`）内、realpath 仍在允许根内且非敏感的文件；敏感路径（`.ssh`、`.aws`、DSH_HOME 非下载目录、Chrome profile、`.env*`、私钥/凭据文件、`/etc` 等系统目录）即使在允许根内也拒绝。`uploadRoots` 是运维显式配置，不是默认放开；无大小/总量上限（待产品决策）。下载（页面可控文件名写入下载目录）同样是高风险能力；改动上传/下载范围、路径或审批语义时要同步威胁模型。
 
 ## 严重程度口径
 

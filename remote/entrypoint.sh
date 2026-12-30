@@ -27,7 +27,6 @@ set -- /usr/bin/chromium \
   --disable-dev-shm-usage \
   --remote-debugging-address=127.0.0.1 \
   --remote-debugging-port="$CDP_PORT" \
-  --remote-allow-origins='*' \
   --user-data-dir=/profile \
   --no-first-run \
   --no-default-browser-check \

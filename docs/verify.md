@@ -43,8 +43,9 @@ TZ=Asia/Shanghai node e2e/run-all.mjs --no-backend --no-gui   # 跳过慢步骤�
 
 ## 自动化检查
 
-- 基线：`npm test` 当前 49 项全过（2026-12-30 实跑），`node --check` 全过；当前无 lint/typecheck 配置（CI 只做语法检查 + 单测）。只把新增失败算回归；静音、跳过或改断言变绿都不算通过。
-- `test/` 覆盖纯逻辑：地址归一化、stale ref 文案、空闲 tab 挑选、特效框/遮挡、human 状态机、下载/新 tab 回执与路径、远端配置/argv、路由鉴权双代、工具渲染等（`node:test`）。
+- 基线：`npm test` 当前 57 项全过（2026-12-30 实跑），`node --check` 全过；当前无 lint/typecheck 配置（CI 只做语法检查 + 单测）。只把新增失败算回归；静音、跳过或改断言变绿都不算通过。
+- `test/` 覆盖纯逻辑：地址归一化、stale ref 文案、空闲 tab 挑选、特效框/遮挡、human 状态机、下载/新 tab 回执与路径、远端配置/argv（含不得带 `--remote-allow-origins`）、路由鉴权双代、工具渲染、上传路径允许根/敏感路径/软链逃逸/校验前不启动浏览器等（`node:test`）。
+- 上传白名单与 CDP Origin 加固的 `test/upload-policy.test.mjs` 为 8 项纯逻辑测试；在 tencentOS 真 Chromium 上跑 `backend-smoke` 曾得到 180/182，两项失败（`read effect boxes include element regions`、意外退出后会话重开）在恢复 `--remote-allow-origins=*` 的对照组同样复现，与本次改动无关，列为当前 WIP 既有失败；`remote-smoke` 未重跑。
 - `e2e/` 不进 CI（需要真 Chrome / DSH）：`backend-smoke` 覆盖真实 Chrome 的导航、动作、稳定 ref、iframe/shadow/OOPIF、上传下载、对话框/新 tab、`ask_human` 等；`routes-smoke` 鉴权/路由/生命周期；`auto-reveal` 首用自动展开；`address-bar` 地址栏；`gui-verify` 真实 agent 回合。按改动范围至少跑对应单步；改 host/auth/ref/remote 跑 `npm test` + `backend-smoke`（远端再跑 `remote-smoke`）；改 UI/路由跑相关 e2e。
 - CI 配置见 `.github/workflows/ci.yml`：`node --check`（lib、postinstall、e2e）与 `npm test`。
 
