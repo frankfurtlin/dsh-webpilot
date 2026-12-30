@@ -532,3 +532,89 @@ TZ=Asia/Shanghai node e2e/address-bar.mjs
 - `npm test` 26/26；`backend-smoke` 167/167；`run-all` 5/5。
 - 仍未做：`frames.unreadable` 现在只在隔离世界创建失败时出现（例如被 `--site-isolation`
   策略挡住的极端帧）；ref 仍存在页内全局（站点清 `window` 会 stale，已测）。
+
+## 17. 追加（2026-12-30）：按第二轮调研落地性能/易用性优化（1.15.0）
+
+### 17.1 为什么
+
+第二轮日志分析（135 个 webpilot 会话、36,125 step、36,051 次模型请求）显示：模型时间占
+59.2%，webpilot 工具只占全部 step 时间 3.4%；在 webpilot 自己的 8,666 step 里模型时间是
+工具时间的 3.3 倍。因此这一轮优先减少模型回合、页面文本/schema 固定开销与无效等待，同时
+把运行与观测补齐。完整推导在 `/root/workspace/tech-research/agent-browser-control.md` §10。
+
+### 17.2 改了什么
+
+- **导航与等待**：`navigate` 默认 8s load 预算、可传 `timeoutMs`，返回
+  `{url,title,readyState,loading,incomplete,elapsedMs}`（不再回传完整 status）；`wait` 默认
+  5s，超时带提示。
+- **快照**：`includeLinks` 默认关；新增 `compact` 与 `diff`；完整 inventory 只留宿主，用于
+  diff 和 stale 自愈；`track:false` 的内部快照不覆盖模型可见基线。
+- **动作**：navigate 始终带 compact 首屏 `state`，click/type 在页面变化时附带；stale/gone 只有在同一文档、frame/href、tag+role/name、行/容器上下文与子位置都一致且唯一时才自动重试，多候选列 ref；新增受限 `webpilot_batch`。
+- **诊断/截图**：新增 `webpilot_diagnostics`（console、network、轻量 perf；不采
+  headers/body/cookie，默认 URL 去 query，凭据文本打码）；截图支持 jpeg/webp、quality、
+  clip、maxWidth/Height、scale，fullPage 真正按内容尺寸裁切。
+- **策略/审批**：`overrides.sessions` / `overrides.presets`；eval 默认审批 15s，无本会话
+  面板连接时短 grace 后快速失败；`deny` 先于已授予的 grant。
+- **运行**：本地 `profile.lock` 与远端 `<baseDir>/browser.lock`（1 分钟心跳、5 分钟过期）；
+  `attachPort` 连接到环回 CDP，不拥有/不关闭目标浏览器；`warmupTimes` 定时预热浏览器；
+  只有面板正在看当前会话时才等特效 lead；`/health` 带每工具遥测。
+- **工具面与技能**：19 个工具（新增 batch/diagnostics），描述压到约 12.2k 字符（旧 17 个约
+  16.3k）；补齐 `skills/browser-use/SKILL.md`；安装脚本链入 `$DSH_HOME/skills/browser-use`，
+  卸载只移除指向本包的链。
+
+### 17.3 怎么验证
+
+- `npm test` **89/89**；`node --check` 全部通过。
+- `e2e/remote-smoke.mjs` 在 tencentOS 10.1.12.12:2222 **72/72**：覆盖导航精简回执、
+  console/network/perf 诊断与脱敏、links 开关、diff、动作回执、batch、eval 无面板快速失败、
+  截图 clip/缩放/webp、stale 唯一/多候选/删行不误点邻居、远端租约冲突、attach 仅 detach、重启后 cookie/
+  localStorage、profile 清理与日志。
+- `e2e/backend-smoke.mjs` 经 `/root/scripts/browser/remote-browser-run.sh` 在 tencentOS 容器真
+  Chromium 上 **182/182**：已适配观看者 lead 与 includeLinks；读特效元素框断言改用注入的屏内
+  按钮（example.com 的唯一链接已在视口外），并补回精简 navigate 丢失的 URL 记忆（崩溃重开回归）。
+
+### 17.4 残留风险 / 未决
+
+- 新默认值（8s 导航预算、5s wait、无 href、默认 action receipts）尚未做线上 A/B；建议先对
+  定时值守 preset 用 `overrides` 关闭回执或明确 eval 策略，再逐步放大。
+- `snapshot` 的完整 inventory 每次快照都会本地传输/解析，换来 diff 与自愈；如果对超大
+  DOM 的 FPS 敏感，后续可加 `inventory:false` 或按需开关。
+- 性能诊断是轻量指标，不是完整 Chrome trace；`webpilot_diagnostics` 的脱敏是 best-effort。
+- 远端锁在事件循环停滞超过 5 分钟时可能被新实例判过期；attach 依赖用户自备环回 CDP（较新
+  Chrome 通常要独立 `--user-data-dir`）。
+- 通过 click 等动作触发的页面跳转不刷新 `lastUrls`；浏览器异常退出后重开只会回到最后一次
+  `navigate` 或 `status` 看到的 URL（空闲回收/容量驱逐会用关闭前的当前 URL）。这是既有局限，
+  本轮只补回了 `navigate` 的 URL 记忆。
+- 面板 UI 未改；`status.attached` 与 `/health.telemetry` 的视觉兼容未做真机 GUI 验证。
+- 宿主机级上下文 compaction 不在本插件边界内，本轮只做了插件输出限幅与 diff。
+
+## 18. 追加（2026-12-30）：上传路径白名单与 CDP Origin 收紧
+
+### 18.1 改了什么
+
+- 新增 `lib/upload-policy.js`：`webpilot_upload`/`dropFiles` 在启动 Chrome 或读字节前校验
+  绝对路径、`uploadRoots`（默认 `~/workspace`、`~/Downloads`、`downloadsDir`）、
+  realpath（软链不能逃逸）、敏感路径（`.ssh`/`.aws`/DSH_HOME 非下载目录/Chrome profile/
+  `.env*`/私钥凭据/`/etc` 等系统目录）。校验在 `BrowserManager` 内执行，纯逻辑单测可脱离
+  浏览器运行；`e2e/backend-smoke.mjs` 与 `e2e/remote-smoke.mjs` 显式配置测试目录。
+- `buildChromeArgs` 与 `remote/entrypoint.sh` 不再传 `--remote-allow-origins=*`；Node
+  内置 WebSocket 不发 Origin，Chrome 默认拒绝带未知 Origin 的 CDP 握手。本地 CDP 仍只
+  依赖环回绑定（默认随机端口；固定 `port` 仍是同用户可信面，已记录）。
+
+### 18.2 怎么验证
+
+- `npm test`：新增 `test/upload-policy.test.mjs`（8 项）覆盖默认根/显式根、敏感路径、
+  DSH_HOME 例外、软链逃逸、系统目录与 `BrowserManager.upload/dropFiles` 在启动浏览器前拒绝。
+- `test/remote.test.mjs` 断言本地/远端 argv 都不含 `--remote-allow-origins`。
+- tencentOS 容器真 Chromium 跑 `e2e/backend-smoke.mjs`：**182/182**。过程中确认两条：
+  read effect 元素框断言依赖 example.com 当前布局（链接在视口外，HEAD 基线也复现，测试改为
+  屏内按钮）；异常退出后会话回 about:blank 是本轮精简 navigate 不写 `lastUrls` 的回归，已在
+  navigate 内记录落地 URL。`remote-smoke` 同日 **72/72**。
+
+### 18.3 残留风险 / 待决策
+
+- 上传/下载没有大小或磁盘配额（`drop` 模式整份进内存并 base64 注入，远端暂存占磁盘）。
+- 默认上传根是固定约定（DSH 工具上下文只暴露 `exec.agent.id`，拿不到会话工作区）；工作区
+  在别处需显式配置 `uploadRoots`。是否从 DSH 工作区配置自动派生待产品决策。
+- `uploadRoots` 是运维显式信任：可以设为 `/`，敏感路径仍拒绝；校验与读取之间的同用户
+  TOCTOU 竞态已接受。

@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-[![Version](https://img.shields.io/badge/version-1.12.0-blue)](package.json)
+[![Version](https://img.shields.io/badge/version-1.15.0-blue)](package.json)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Platform](https://img.shields.io/badge/DSH-DeepSeek%20Harness-5b5ef7)](https://github.com/frankfurtlin/dsh-pocket)
 
@@ -68,15 +68,17 @@ Requirements: DSH with a `web` profile (`dsh` engine `>= 0.1.5-rc.2`), Node.js `
 
 ## Usage
 
-The agent gets sixteen tools. `status` reports whether the browser is up and which tab this session owns. `navigate` opens a URL, and `snapshot` reads the page as numbered interactive elements (each with its `box`, and links with their absolute `href`) plus visible text. `look` returns an **annotated screenshot**: the same numbers drawn onto the image with a matching legend, so "click the 7th element" is visible in the picture and usable as an index — and it only numbers elements that are actually clickable, because anything behind an overlay is left out. `click`, `drag`, `type`, `press` and `scroll` act on it with real input events, so focus, hover and React/Vue controlled inputs behave like a human click. `screenshot` returns the page as an image. `wait` blocks until a selector or a piece of text appears (or disappears). `ask_human` hands the tab to a person and blocks until they press Done. `tabs` and `use_tab` take over a tab the page opened by itself (OAuth popup, PDF viewer) — the tab appears in `newTabs` of the click that opened it. `close` closes the tab and leaves the profile alone.
+The agent gets nineteen tools. `status` reports whether the browser is up and which tab this session owns. `navigate` opens a URL and returns a compact readiness receipt (`url/title/readyState/loading/incomplete/elapsedMs` plus a compact page state), with an 8s load budget by default. `snapshot` reads the page as numbered interactive elements (each with its `box`; absolute link `href`s only when `includeLinks:true`) plus visible text, and supports `mode:"compact"` and `mode:"diff"` (changed refs/text only). `look` returns an **annotated screenshot**: the same numbers drawn onto the image with a matching legend, so "click the 7th element" is visible in the picture and usable as an index — and it only numbers elements that are actually clickable, because anything behind an overlay is left out. `click`, `drag`, `type`, `press` and `scroll` act on it with real input events, so focus, hover and React/Vue controlled inputs behave like a human click. `navigate` always carries a compact first-screen `state`; `click`/`type` carry a compact `state` when the page changed. A stale ref is retried once only when the same document, frame, role/name, link target and row/control context match uniquely. `batch` runs up to 20 self-contained actions in one round trip; `diagnostics` reports console, network responses/failures and lightweight performance metrics. `screenshot` returns the page as an image with format/clip/scale/cap options. `wait` blocks until a selector or a piece of text appears (or disappears), default 5s. `ask_human` hands the tab to a person and blocks until they press Done. `tabs` and `use_tab` take over a tab the page opened by itself (OAuth popup, PDF viewer) — the tab appears in `newTabs` of the click that opened it. `close` closes the tab and leaves the profile alone.
 
-Five of them exist because the plain click-and-type loop is not always enough:
+Several details below exist because the plain click-and-type loop is not always enough:
 
-- `snapshot` indexes **the whole page** even though it only prints a window of it, and takes `offset` / `maxElements` / `includeClickables`. A long settings form with sixty switches no longer hides the submit button behind element 80, and role-less clickable `<div>`s (portal dropdowns, custom menus) can be indexed on demand. Links carry their absolute `href`, so a target that only opens behind a tokenised URL can be navigated to directly instead of guessed.
+- `snapshot` indexes **the whole page** even though it only prints a window of it, and takes `offset` / `maxElements` / `includeClickables` / `includeLinks`. A long settings form with sixty switches no longer hides the submit button behind element 80, and role-less clickable `<div>`s (portal dropdowns, custom menus) can be indexed on demand. Links omit their `href` by default to save context; pass `includeLinks:true` when a target only opens behind a tokenised URL. `mode:"diff"` compares the current page against the last tracked snapshot by stable ref and text line.
 - `snapshot` sees **the whole page, not just its top document**: same-origin iframes (even nested) and open shadow roots are walked recursively, so a checkout form or editor embedded in a frame is indexed and clickable like the rest of the page; element boxes are reported in top-page coordinates, which is what `look` draws on. Cross-origin frames are **indexed too**: a frame with its own target gets attached to its CDP session (nested frames recursively), while an in-process cross-origin frame such as a `data:` URL is read through a `Page.createIsolatedWorld` context. Either way the boxes are translated into top-page coordinates (along the whole parent chain), and clicks are dispatched with the same parent-session input. `frames: {readable, unreadable, indexed, crossOrigin[]}` reports what could not be reached at all instead of silently dropping it.
 - Element numbers are **stable refs, not positions**, kept in a page-side weak registry (`window.__webpilotRefs`) rather than injected DOM attributes: the visited page's DOM is never modified, `cloneNode` cannot copy a ref, and a number issued by one snapshot still names the same element after a re-render, a second snapshot, or a `look`. If the page really replaced or removed the node, the action fails as a stale ref (`元素 #7 已失效（stale ref）`) instead of silently clicking whatever moved into slot 7. `click` by text is the same: an ambiguous label is refused with the candidate refs listed, so "Save" no longer picks the first of twelve "Save" buttons. A page with more interactive elements than the 800-ref cap reports its true `total` plus `capped`, so the model never mistakes the cap for the whole page.
 - `drag` presses, moves with the button held and releases, with eased intermediate steps — the only shape a slider CAPTCHA (Alibaba, Tencent, Meituan) accepts. Give it page coordinates (`x1,y1 → x2,y2`, usually read off a screenshot) or an element index plus `dx`/`dy`.
-- `wait` replaces guessing `sleep` after an action: it polls for a CSS selector or visible text (default 10s, cap 120s) and returns what matched, or `matched:false` on timeout instead of throwing.
+- `wait` replaces guessing `sleep` after an action: it polls for a CSS selector or visible text (default 5s, cap 120s) and returns what matched, or `matched:false` with a hint on timeout instead of throwing.
+- `batch` accepts `{tool, args}` steps for `click`/`type`/`press`/`scroll`/`wait`/`drag` only (no `navigate`, `eval`, `screenshot`, `upload`); it stops at the first failure by default. `diagnostics` never captures headers, bodies or cookies and redacts URLs/credentials by default.
+- `upload` only reads files under `uploadRoots` (default `~/workspace`, `~/Downloads` and the downloads directory). Sensitive paths (`.ssh`, `.aws`, DSH_HOME outside downloads, the Chrome profile, `.env*`, private keys/credential files, `/etc`, ...) are refused even inside an allowed root, and symlinks are resolved before the check. Add directories explicitly with `uploadRoots`; `/` is never a default. There is no size limit on an uploaded file.
 - `type` accepts `replace: true`, which clears the field first. Without it `Input.insertText` appends, so re-entering a corrected value silently produces "oldvalue newvalue".
 - `eval` runs a JS expression in the page and returns JSON. Reading `localStorage`, calling the site's own API with the logged-in session, or batching a hundred DOM actions in one round trip all beat screenshot-and-click. It runs with the page's own origin and cookies.
 - `click` also accepts `x` / `y` for the case where the target only exists visually.
@@ -109,6 +111,14 @@ Override fields in the profile's patch layer. `config` replaces the whole key; i
     effects: true               # false = the host stops emitting fx events
     effectLeadMs: 260           # time reserved for the animation before the action lands
     lazyTools: false            # true = publish the tools only after the browser-use skill gate
+    navigateTimeoutMs: 8000     # load wait budget; per-call timeoutMs can override
+    waitDefaultTimeoutMs: 5000  # default webpilot_wait budget
+    snapshotLinks: false        # include link hrefs by default?
+    actionReceipts: compact     # compact page state on click/type/navigate; off disables
+    evalApprovalTimeoutSeconds: 15
+    profileLock: true           # refuse a second local/remote owner of this profile
+    uploadRoots: []             # upload allowlist; empty = ~/workspace, ~/Downloads, downloadsDir
+    warmupTimes: []             # e.g. ['05:50', '11:50'] host-local pre-start times
     languages: 'zh-CN,zh,en'    # empty = inherit the host
     timezone: 'Asia/Shanghai'   # empty = inherit the host
     extraArgs:
@@ -136,11 +146,20 @@ The fields below are the ones worth knowing. The full list is `DEFAULT_CONFIG` i
 | `autoStart` / `startTimeoutMs` | `false` / `20000` | Start with the host; wait for the DevTools endpoint |
 | `effects` / `effectLeadMs` / `lazyTools` | `true` / `260` / `false` | Panel effects, their lead time, tool gating |
 | `evalPolicy` | `ask` | `ask` = a person approves the first `webpilot_eval` in a session; `allow` = never ask; `deny` = the tool always refuses |
+| `evalApprovalTimeoutSeconds` / `evalApprovalGraceMs` | `15` / `3000` | Approval window, and how long to wait for a just-opened panel to subscribe |
+| `overrides.sessions` / `overrides.presets` | `{}` / `{}` | Per-session or per-preset tool policy overrides (`evalPolicy`, timeouts, receipts, links, snapshot limits); session wins |
 | `allowedHosts` | `[]` | Hosts `webpilot_navigate` may open (exact or subdomain). Empty = unrestricted; a redirect off the list is closed and reported |
+| `navigateTimeoutMs` / `waitDefaultTimeoutMs` | `8000` / `5000` | Navigation load budget and default wait budget (ms) |
+| `snapshotLinks` | `false` | Include link `href`s by default; available per call |
+| `actionReceipts` | `compact` | Attach compact `state` to click/type/navigate receipts; `off` disables |
+| `profileLock` | `true` | Refuse a second owner of the same local profile / remote container |
+| `attachPort` | `0` | Attach to an existing loopback CDP browser instead of launching; mutually exclusive with `remote` |
+| `warmupTimes` | `[]` | Host-local `HH:MM` times to pre-start the shared browser |
+| `telemetry` | `true` | Per-tool latency/chars/error counters exposed on authenticated `/health` |
 
 `languages` and `timezone` matter for sites you log into. Headless Chrome answers `en-US` and `Etc/Unknown` (offset 0); if the account sits in UTC+8, a browser that reports UTC is one of the strongest bot-wall signals. `mode: auto` with Xvfb also reports a real 1440x900 screen (headless says 800x600), and WebGL needs the SwiftShader fallback.
 
-The installer reads `DSH_PROFILE_DIR` (default `~/.dsh/profiles/web`), `DSH_SERVICE` (default `deepseek-harness`), and `DSH_WEB_HOST` / `DSH_WEB_PORT` (default `127.0.0.1:3080`). The plugin reads `DSH_HOME`.
+The installer reads `DSH_PROFILE_DIR` (default `~/.dsh/profiles/web`), `DSH_SERVICE` (default `deepseek-harness`), and `DSH_WEB_HOST` / `DSH_WEB_PORT` (default `127.0.0.1:3080`). The plugin reads `DSH_HOME`. It also links the bundled `skills/browser-use` into `$DSH_HOME/skills/browser-use` unless a real directory or a valid symlink to another skill already exists there; the uninstaller removes only a link pointing at this package.
 
 ### Remote browser runtime
 
@@ -161,9 +180,8 @@ The remote host needs SSH key auth, Docker, and the Chromium image built from `r
 (Debian 12 — CentOS 7's glibc is too old for current Chromium). Each browser instance opens an SSH
 ControlMaster with a loopback CDP forward and starts one container mounting
 `<baseDir>/{profile,downloads,uploads}` at `/profile`, `/downloads`, `/uploads`; stopping the browser
-closes both. `webpilot_upload` still takes local paths (must resolve inside `uploadRoots`; default
-`~/workspace`, `~/Downloads` and the downloads directory) and stages the files remotely (keeping
-names, including non-ASCII); downloads are pulled back into `downloadsDir`. Remote mode is always headless and
+closes both. `webpilot_upload` still takes local paths (inside `uploadRoots`, as above) and stages the files remotely (keeping names,
+including non-ASCII); downloads are pulled back into `downloadsDir`. Remote mode is always headless and
 `profileDir` reports the remote host profile. Remove the `remote` block to return to local Chrome.
 The image's entrypoint clears stale tab-session snapshots on every start; `LANG=C.UTF-8` is forced
 because Chromium otherwise drops non-ASCII upload paths (Chromium issue 40719293). Remote Chrome also
@@ -172,6 +190,25 @@ directories from `<baseDir>/profile`. The plugin owns the container without Dock
 `<baseDir>/logs/remote-browser.log` keeps a small start/stop/failure record and
 `<baseDir>/logs/last-chrome.log` holds the last container log capture. `status.remote.logsDir` exposes
 that directory; login data (Cookies, Local State, Local Storage, IndexedDB) is never pruned.
+
+Only one runtime may own a profile/container: local mode writes `profile.lock` beside the profile
+(pid/host/token), remote mode takes `<baseDir>/browser.lock` with a one-minute heartbeat and a
+five-minute stale window. A live lock returns `PROFILE_IN_USE` instead of killing the running
+browser; `profileLock:false` disables this guard.
+
+### Attach to an existing Chrome
+
+`attachPort: 9222` (instead of `remote`) connects to an existing Chrome/Chromium DevTools endpoint on
+loopback. WebPilot only attaches: it never launches or closes that browser, and `stop()` only detaches
+(the user's profile is never deleted). The endpoint is powerful browser control, so keep it on
+loopback or behind an SSH tunnel. Recent Chrome versions require a non-default `--user-data-dir` to
+open a debugging port. `remote` and `attachPort` are mutually exclusive.
+
+### Warm up scheduled runs
+
+`warmupTimes: ['05:50', '11:50', '17:50', '23:50']` pre-starts the shared browser at those host-local
+times so a scheduled task's first navigation does not pay a cold start. `idleShutdownMinutes` still
+closes the browser after the task window.
 
 ## DSH compatibility
 
@@ -192,9 +229,10 @@ The panel HTTP routes and the `/stream` WebSocket upgrade share DSH's login gate
 
 Two levels, both dependency-free:
 
-- `npm test` — 26 pure unit tests (`node:test`): address normalization, the stale-ref message, effect-box filtering, the hand-over state machine, and the snapshot text projection. No Chrome, no DSH; this is what CI runs.
-- `TZ=Asia/Shanghai node e2e/backend-smoke.mjs` — the host half against a real Chrome over raw CDP: navigation, effect order, real clicks, drag, wait, `look`, the ref contract (a re-render keeps every ref, a vanished one is refused as stale), and the `ask_human` hand-over.
-- `TZ=Asia/Shanghai node e2e/run-all.mjs` — the five-step acceptance on an isolated dev instance (`:3090`, `DSH_HOME=~/workspace/.dsh-dev`, never production): host smoke 167, HTTP routes 23, sidebar auto-reveal 15, address bar 16, and one real agent turn 24 assertions. Prerequisites are in [e2e/README.md](e2e/README.md).
+- `npm test` — 89 pure unit tests (`node:test`): address normalization, the stale-ref message, effect-box filtering, the hand-over state machine, snapshot projection/diff, policy overrides, telemetry, profile leases, warmup, diagnostics redaction, upload path policy, action receipts/batch and the tool-schema budget. No Chrome, no DSH; this is what CI runs.
+- `TZ=Asia/Shanghai node e2e/backend-smoke.mjs` — the host half against a real Chrome over raw CDP (182 assertions): navigation, effect order, real clicks, drag, wait, `look`, the ref contract (a re-render keeps every ref, a vanished one is refused as stale), and the `ask_human` hand-over.
+- `TZ=Asia/Shanghai node e2e/remote-smoke.mjs` — the same host half against a real Chromium on a remote SSH/Docker host: 72 assertions covering compact navigation receipts, diagnostics/redaction, links/diff, action receipts, batch, fast eval refusal, screenshot options, stale recovery, lease contention, attach mode, restart persistence and profile cleanup.
+- `TZ=Asia/Shanghai node e2e/run-all.mjs` — the five-step acceptance on an isolated dev instance (`:3090`, `DSH_HOME=~/workspace/.dsh-dev`, never production): host smoke, HTTP routes, sidebar auto-reveal, address bar, and one real agent turn. Prerequisites are in [e2e/README.md](e2e/README.md).
 
 ## Docs
 

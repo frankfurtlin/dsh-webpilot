@@ -20,6 +20,7 @@ TZ=Asia/Shanghai node e2e/run-all.mjs
 
 ```bash
 TZ=Asia/Shanghai node e2e/backend-smoke.mjs       # 只需真 Chrome，不需要 DSH；WEBPILOT_CHROME 可覆盖
+TZ=Asia/Shanghai node e2e/remote-smoke.mjs        # 需 WEBPILOT_REMOTE_*、SSH、Docker、远端镜像
 TZ=Asia/Shanghai node e2e/routes-smoke.mjs        # 可加 --no-browser
 TZ=Asia/Shanghai node e2e/auto-reveal.mjs
 TZ=Asia/Shanghai node e2e/address-bar.mjs
@@ -43,10 +44,11 @@ TZ=Asia/Shanghai node e2e/run-all.mjs --no-backend --no-gui   # 跳过慢步骤�
 
 ## 自动化检查
 
-- 基线：`npm test` 当前 57 项全过（2026-12-30 实跑），`node --check` 全过；当前无 lint/typecheck 配置（CI 只做语法检查 + 单测）。只把新增失败算回归；静音、跳过或改断言变绿都不算通过。
-- `test/` 覆盖纯逻辑：地址归一化、stale ref 文案、空闲 tab 挑选、特效框/遮挡、human 状态机、下载/新 tab 回执与路径、远端配置/argv（含不得带 `--remote-allow-origins`）、路由鉴权双代、工具渲染、上传路径允许根/敏感路径/软链逃逸/校验前不启动浏览器等（`node:test`）。
-- 上传白名单与 CDP Origin 加固的 `test/upload-policy.test.mjs` 为 8 项纯逻辑测试；在 tencentOS 真 Chromium 上跑 `backend-smoke` 曾得到 180/182，两项失败（`read effect boxes include element regions`、意外退出后会话重开）在恢复 `--remote-allow-origins=*` 的对照组同样复现，与本次改动无关，列为当前 WIP 既有失败；`remote-smoke` 未重跑。
-- `e2e/` 不进 CI（需要真 Chrome / DSH）：`backend-smoke` 覆盖真实 Chrome 的导航、动作、稳定 ref、iframe/shadow/OOPIF、上传下载、对话框/新 tab、`ask_human` 等；`routes-smoke` 鉴权/路由/生命周期；`auto-reveal` 首用自动展开；`address-bar` 地址栏；`gui-verify` 真实 agent 回合。按改动范围至少跑对应单步；改 host/auth/ref/remote 跑 `npm test` + `backend-smoke`（远端再跑 `remote-smoke`）；改 UI/路由跑相关 e2e。
+- 基线：`npm test` 当前 89 项全过（2026-12-30 实跑），`node --check` 全过；当前无 lint/typecheck 配置（CI 只做语法检查 + 单测）。只把新增失败算回归；静音、跳过或改断言变绿都不算通过。
+- `test/` 覆盖纯逻辑：地址归一化、stale ref 文案、空闲 tab 挑选、特效框/遮挡、human 状态机、下载/新 tab 回执与路径、远端配置/argv（含不得带 `--remote-allow-origins`）、路由鉴权双代、工具渲染、策略覆盖、遥测、租约、warmup、diff 算法、诊断脱敏、上传路径允许根/敏感路径/软链逃逸/校验前不启动浏览器、动作回执/批量/审批快速失败、工具 schema 预算等（`node:test`）。
+- `e2e/` 不进 CI（需要真 Chrome / DSH）：`backend-smoke` 覆盖真实 Chrome 的导航、动作、稳定 ref、iframe/shadow/OOPIF、上传下载、对话框/新 tab、`ask_human` 等；`remote-smoke` 在远端 SSH+Docker Chromium 上覆盖导航精简回执、诊断脱敏、链接/diff、动作回执、batch、eval 快速失败、截图选项、stale 自愈、租约冲突、attach 模式、重启/profile 权限等；`routes-smoke` 鉴权/路由/生命周期；`auto-reveal` 首用自动展开；`address-bar` 地址栏；`gui-verify` 真实 agent 回合。按改动范围至少跑对应单步；改 host/auth/ref/remote 跑 `npm test` + `backend-smoke`（远端再跑 `remote-smoke`）；改 UI/路由跑相关 e2e。
+- 本轮（2026-12-30）：`npm test` **89/89**（含上传白名单、审批 deny 优先/grace 超时）；`remote-smoke` 在 tencentOS（`10.1.12.12:2222`）**72/72**；`backend-smoke` 经 `/root/scripts/browser/remote-browser-run.sh` 在 tencentOS 容器真 Chromium 上 **182/182**。按本机约定不在 DSH 主机启动 Chromium，GUI 未在本机重跑；接触面为 host-only 改动（client 未改），面板对新增 `status.attached`/`/health.telemetry` 字段的兼容仍未做真机 GUI 验证。
+- 验收中修掉的两条：精简后的 `navigate` 不再调用 `status()`，因而没有写回 `record.url`/`lastUrls`，异常退出后重开会回 about:blank（本轮回归，已在 `navigate` 内记录落地 URL）；`read effect boxes include element regions` 依赖 example.com 当前布局（唯一链接在 1280×800 视口里 y=804，刚好出屏；HEAD 基线同样失败），测试改为在页面内注入固定屏内按钮。
 - CI 配置见 `.github/workflows/ci.yml`：`node --check`（lib、postinstall、e2e）与 `npm test`。
 
 ## 浏览器 / 真机步骤（UI 改动）

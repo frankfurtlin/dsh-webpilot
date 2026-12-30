@@ -52,7 +52,7 @@ cyber-spider 风格的操作特效。代码基线是 `imroc/dsh-embedded-browser
 ```
 
 语义：
-- **动作前**发（click/drag/type/nav start/key/scroll），客户端先播 200–400ms 动画，宿主再真正派发 CDP 动作 —— 由宿主 `effectLeadMs`（默认 260ms）控制节奏，让用户看得见。
+- **动作前**发（click/drag/type/nav start/key/scroll），客户端先播 200–400ms 动画，宿主再真正派发 CDP 动作；只有本会话确实是当前被观看的 tab（`watchedSessionId === sessionId`）时才等待 `effectLeadMs`（默认 260ms），后台会话仍发事件但不为无人观看的动画拖慢动作。
 - `drag` 由 `webpilot_drag` 在**真实按下之前**发出：客户端先把光标飞到 `from`，再让轨迹在 `durationMs`（与真实拖拽同长）内长到 `to`，落点画 `DROP` 括号 + 涟漪；拖拽进行中蜘蛛光标压在轨迹头部。`prefers-reduced-motion` 下退化为一条静止虚线 + 淡入淡出。
 - `read` 在 snapshot 读完时发，`boxes` 是这次「读」覆盖的区域（正文段落/元素框），客户端画扫描线 + 括号高亮。
 - 客户端要容错：未知 kind 忽略；`box` 缺失时用 `x,y` 画点特效；`drag` 缺 `from`/`to` 时整条忽略。

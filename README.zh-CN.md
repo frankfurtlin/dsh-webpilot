@@ -4,7 +4,7 @@
 
 **把浏览器搬进 DSH 宿主：每个会话一个标签页，AI 用 `webpilot_*` 工具操作，你在右侧栏实时看着并随时接手。**
 
-[![Version](https://img.shields.io/badge/version-1.12.0-blue)](package.json)
+[![Version](https://img.shields.io/badge/version-1.15.0-blue)](package.json)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 [English](README.md) · **简体中文**
@@ -21,9 +21,9 @@ dsh-webpilot 在 DSH 宿主里常驻一个 Chrome，每个会话在其中拥有�
 
 - **每会话一个标签页**：同一个 Chrome、同一份 profile，页面状态按会话隔离，登录态共享。
 - **空闲标签页回收**：当别的会话还在使用共享浏览器时，某个会话超过 `idleTabMinutes`（默认 30 分钟）没有调用工具，它的标签页会被关闭并记住 URL，下一次调用原样重开；最新使用的标签页和正在被人观看的标签页始终保留。这样已结束会话的重页面不会一直占着内存。
-- **十一个工具**：`navigate` / `snapshot` / `click` / `type` / `press` / `scroll` / `screenshot` / `eval` / `status` / `ask_human` / `close`。
+- **十九个工具**：完整清单见下方「模型工具」表；涵盖导航、快照、点击/输入、批量、诊断、上传/下载与人工接管。
 
-  其中四个是这轮实战踩坑后补的：
+  下面几条机制是实战踩坑后补的：
 
   - `snapshot` 现在**给整页元素编号**，只按窗口返回（`offset` / `maxElements` / `includeClickables`）。之前 60 多个开关的长表单会把提交按钮挤到 80 号之外，直接失去编号；portal 渲染的下拉菜单是无 role 的 `<div>`，也需要 `includeClickables` 才抓得到。
   - 站点改写 `Element.prototype.scrollIntoView`（平滑滚动、虚拟列表）时，页面内滚动是空操作。现在点击会先用可信 wheel 分步滚、再退到 CDP `DOM.scrollIntoViewIfNeeded`，最后才报「到不了」。
@@ -72,22 +72,25 @@ SSO 跳转、短信/邮箱验证码、扫码登录、图形验证码。WebPilot 
 | 工具 | 作用 |
 |---|---|
 | `webpilot_status` | 浏览器是否在跑、本会话标签页的 URL/标题、有没有待人工处理的动作；还带浏览器被外部杀掉的次数和最后一次退出原因 |
-| `webpilot_navigate` | 在本会话标签页打开网址（首次调用启动浏览器） |
-| `webpilot_snapshot` | 读页面：标题、URL、带编号的可交互元素（含 `box` 坐标、链接的绝对 `href`）、可见正文 |
-| `webpilot_click` | 按元素编号、可见文字或页面坐标点击，派发真实输入事件；**动作前预检**（被遮挡 / `disabled` / `[inert]` / 出视口就拒绝并点名遮挡者），**动作后断言**（`changed` / `navigated` / `mutations`） |
+| `webpilot_navigate` | 在本会话标签页打开网址（首次调用启动浏览器）；默认最多等 load 8s，返回精简的 `{url,title,readyState,loading,incomplete,elapsedMs}` + compact `state`，不再回传完整 status |
+| `webpilot_snapshot` | 读页面：标题、URL、带编号的可交互元素（含 `box` 坐标；链接的绝对 `href` 默认省略，需 `includeLinks:true`）、可见正文；支持 `mode:compact` 与 `mode:diff` |
+| `webpilot_click` | 按元素编号、可见文字或页面坐标点击，派发真实输入事件；**动作前预检**（被遮挡 / `disabled` / `[inert]` / 出视口就拒绝并点名遮挡者），**动作后断言**（`changed` / `navigated` / `mutations`）；页面变化时回执带 compact `state`；失效 ref 在同一文档唯一匹配时自动重试一次 |
 | `webpilot_drag` | **真实拖拽**：按下 → 按住移动 → 抬起，滑块验证码（阿里/腾讯/美团）唯一认的形态；给坐标或「元素编号 + dx/dy」 |
 | `webpilot_type` | 聚焦字段并注入文本（兼容 React/Vue 受控输入），可 `replace` 先清空、可顺带回车提交 |
 | `webpilot_press` | 按一个键（Enter/Tab/Escape/方向键/PageUp/Down…） |
 | `webpilot_scroll` | 滚动（down/up/left/right/top/bottom） |
-| `webpilot_wait` | **等条件成立**：选择器出现 / 文本出现（`gone:true` 则等消失），默认 10s、上限 120s，超时返回 `matched:false` 不抛错 |
+| `webpilot_wait` | **等条件成立**：选择器出现 / 文本出现（`gone:true` 则等消失），默认 5s、上限 120s，超时返回 `matched:false` + 提示，不抛错 |
 | `webpilot_tabs` | 列出本会话可操作的 tab：自己当前那个 + 页面自己开的（`window.open` / `target=_blank`，比如 OAuth 弹窗、PDF 阅读器） |
 | `webpilot_use_tab` | 切到 `webpilot_tabs` 里的某个 tab：旧 tab 关闭（URL 记住），新 tab 立即成为会话页，面板跟着切 |
 | `webpilot_look` | **标注截图**：视口截图 + 每个可点元素的编号框 + 同编号 legend，编号与 `snapshot`/`click` 完全同一套；被浮层盖住的元素不编号（点了也会被预检拒绝） |
-| `webpilot_screenshot` | 截图作为图片附件返回给模型 |
+| `webpilot_upload` | 把本机文件（绝对路径）交给页面的 `<input type=file>`、上传按钮或拖拽区；只能读 `uploadRoots`（默认 `~/workspace`、`~/Downloads`、下载目录）内的非敏感文件，敏感路径/软链逃逸拒绝；支持 `probe` 查看上传控件、`drop` 合成拖放 |
+| `webpilot_screenshot` | 截图作为图片附件返回；支持 `png/jpeg/webp`、`quality`、`clipX/Y/Width/Height`、`maxWidth/maxHeight`、`scale`；默认视口，`fullPage` 按内容尺寸 |
 | `webpilot_eval` | 在页面上下文里跑 JS 并取 JSON 结果（读 localStorage、借用登录态调接口、批量 DOM 操作） |
+| `webpilot_batch` | 一次调用顺序执行最多 20 个自包含动作（click/type/press/scroll/wait/drag），默认任一步失败即停；不含 navigate/eval/screenshot/upload |
+| `webpilot_diagnostics` | 读 console/exception、网络响应/失败与轻量性能指标；URL 默认去 query，凭据文本打码，不采 headers/body/cookie |
 | `webpilot_ask_human` | **请人帮忙**：把本会话标签页调到面板，阻塞等你点「我已完成」。等待期间每 10s 检查二维码是否失效并自动刷新；结束时返回 `loginState`（`loggedIn` + 证据） |
 | `webpilot_close` | 关闭本会话标签页（profile 与登录态保留） |
-动作类工具（`click`/`type`/`press`/`drag`）都会带上一句"成了没"：页面里装一个 MutationObserver 记账，动作后按「变更计数 + 静默时长」判定 `navigated` / `changed` / 无变化；`type` 还会读回字段值（受控输入把字吞掉时，DOM 一次都不会变）。
+动作类工具（`click`/`type`/`press`/`drag`）都会带上一句"成了没"：页面里装一个 MutationObserver 记账，动作后按「变更计数 + 静默时长」判定 `navigated` / `changed` / 无变化；`type` 还会读回字段值（受控输入把字吞掉时，DOM 一次都不会变）。`navigate` 始终附带 compact 首屏/增量 `state`；`click`/`type` 仅在页面变化时附带。可用 `actionReceipts: "off"` 关闭，省掉多做一次 snapshot 的模型往返；默认值是实测后的取舍，建议先按 preset 做 A/B。
 
 ### 右侧栏面板
 
@@ -107,7 +110,7 @@ SSO 跳转、短信/邮箱验证码、扫码登录、图形验证码。WebPilot 
 且你也从同一个进程里让 agent 干活，重启会杀掉正在跑的那一轮对话——所以安装脚本必须**脱离 agent 的进程树**运行。
 
 ```sh
-# 幂等脚本：备份 profile 清单 → 登记 dependency(link:) + bundles → 建 node_modules 软链
+# 幂等脚本：备份 profile 清单 → 登记 dependency(link:) + bundles → 建 node_modules 与 browser-use 技能软链
 #            → systemctl restart → 等端口 → 换 token cookie → 打 /api/dsh-webpilot/health
 # 失败自动回滚（清单 + 软链 + 再重启一次）。全过程写 scripts/install.log。
 sudo systemd-run --unit=dsh-webpilot-install --collect --property=Type=oneshot \
@@ -119,6 +122,8 @@ sudo systemd-run --unit=dsh-webpilot-install --collect --property=Type=oneshot \
 
 装完刷新 Web UI，右侧栏引导页里会出现「WebPilot」。没有 X server 也能跑：`mode: auto` 下自动起一个 Xvfb 虚拟显示走 headed（页面看到真实 1440x900 屏幕），起不来才退回 `--headless=new`。
 
+安装脚本会把包内 `skills/browser-use` 链到 `$DSH_HOME/skills/browser-use`（若那里已有用户自建的真实目录，或指向其它有效目标的软链，则不覆盖；悬空软链会被重指）；卸载脚本只在软链指向本插件时移除它。技能里的长教程与路由规则就是模型使用这 19 个工具的主要文档。
+
 卸载（保留 Chrome profile，登录态不丢；加 `--purge` 连 profile 一起删）：
 
 ```sh
@@ -127,7 +132,8 @@ sudo systemd-run --unit=dsh-webpilot-uninstall --collect --property=Type=oneshot
 ```
 
 手动安装（自己改清单时）：`dependencies` 加 `"dsh-webpilot": "link:/opt/dsh/dsh-webpilot"`，
-`dsh.profile.bundles` 数组末尾加 `"dsh-webpilot"`，再在 profile 的 `node_modules/` 里建同名软链，最后重启。
+`dsh.profile.bundles` 数组末尾加 `"dsh-webpilot"`，再在 profile 的 `node_modules/` 里建同名软链，
+并把 `skills/browser-use` 软链到 `$DSH_HOME/skills/browser-use`，最后重启。
 
 ## 使用
 
@@ -143,8 +149,9 @@ sudo systemd-run --unit=dsh-webpilot-uninstall --collect --property=Type=oneshot
 
 ## 安全
 
-- **`webpilot_eval` 有人工闸**：默认 `evalPolicy: ask`，每个会话第一次执行 JavaScript 前，右侧面板里会问人；点「我已完成」即授权本会话后续调用，取消或超时则拒绝。`allow` 跳过询问，`deny` 直接关掉这个工具。官方 toolset 对 `javascript_exec` 是同一个规矩：不允许在没有批准机制的情况下启用。
+- **`webpilot_eval` 有人工闸**：默认 `evalPolicy: ask`，每个会话第一次执行 JavaScript 前，右侧面板里会问人；点「我已完成」即授权本会话后续调用，取消或 15s 超时则拒绝。没有打开/连接本会话的面板时，短暂 grace 后直接失败，不再让无人值守空等 60s。`allow` 跳过询问，`deny` 直接关掉这个工具（且优先于已授予的 grant）。官方 toolset 对 `javascript_exec` 是同一个规矩：不允许在没有批准机制的情况下启用。不要为了无人值守全局放开 `allow`；用 `overrides.presets` 按预设明确策略。
 - **导航白名单**：`allowedHosts` 非空时，`webpilot_navigate` 只放行名单内的主机及其子域；落地页如果重定向到名单外，会被退回 `about:blank` 并报错（白名单只看模型写下的地址，看不到重定向，所以落地要再查一次）。
+- **上传路径白名单**：`webpilot_upload` 只读 `uploadRoots` 内的非敏感文件；默认根是 `~/workspace`、`~/Downloads` 和 downloads 目录（不是任意路径）。`.ssh`、`.aws`、DSH_HOME（下载目录除外）、Chrome profile、`.env*`、私钥/凭据文件、`/etc` 等系统目录即使放在允许根内也拒绝；软链先解析 realpath 再校验。需要其他目录时显式配置 `uploadRoots`；上传没有大小上限（待产品决策）。
 - **错误文本脱敏**：写进错误信息的页面文案（元素标签、遮挡者）会被压成一行、去掉控制字符与双向覆写字符、截断到 40–80 字，并标注「页面内容」——错误会原样喂给模型，不能让页面借错误信息说话。
 - **原生弹窗**：`alert` / `confirm` / `prompt` 一律 dismiss（并记录），否则页面会卡住后续每一次调用；弹窗内容会随当次动作结果返回。
 
@@ -164,8 +171,18 @@ sudo systemd-run --unit=dsh-webpilot-uninstall --collect --property=Type=oneshot
     effectLeadMs: 260           # 动作前给动画留的时间
     lazyTools: false            # true = 由 browser-use 技能开闸后才发布工具
     evalPolicy: ask             # ask = 每个会话第一次 webpilot_eval 要人批准；allow / deny
+    evalApprovalTimeoutSeconds: 15  # 审批窗口；没有面板连接本会话时快速失败
+    navigateTimeoutMs: 8000      # 导航 load 预算；调用可传 timeoutMs
+    waitDefaultTimeoutMs: 5000   # webpilot_wait 默认预算
+    snapshotLinks: false         # 默认不把链接 href 塞进上下文
+    actionReceipts: compact      # 动作回执附带 compact state；off 关闭（YAML 建议写 "off"）
+    profileLock: true            # 同一 profile/远端容器只允许一个 owner
+    uploadRoots: []              # 上传允许目录；空 = ~/workspace、~/Downloads、downloadsDir；敏感路径仍拒绝
+    warmupTimes: []              # 例：['05:50', '11:50']（宿主本地时间预热）
+    overrides:                   # 会话/预设级策略覆盖，session > preset > 全局
+      presets:
+        unattended: { evalPolicy: deny, actionReceipts: "off" }
     allowedHosts: []            # 导航白名单（含子域）；空 = 不限制；跳出去会被关掉并报错
-    uploadRoots: []             # 上传允许目录；空 = ~/workspace、~/Downloads、downloadsDir；敏感路径仍拒绝
     languages: 'zh-CN,zh,en'    # 空 = 沿用宿主；非空则加 --lang / --accept-lang
     timezone: 'Asia/Shanghai'   # 空 = 沿用宿主；非空则注入 Chrome 进程的 TZ
     extraArgs:                  # 追加启动参数，例如无 GPU 机器的软件渲染兜底
@@ -197,7 +214,7 @@ SwiftShader 兜底（否则 headed 下 `getContext('webgl')` 直接是 `null`，
 远端需要 SSH 密钥登录、Docker，以及用 `remote/Dockerfile` 构建的 Chromium 镜像（Debian 12；CentOS 7 的
 glibc 跑不了新版 Chromium）。每个浏览器实例起一条 SSH ControlMaster（回环端口转发 CDP）和一个容器，
 挂载 `<baseDir>/{profile,downloads,uploads}` 到 `/profile`、`/downloads`、`/uploads`，停止浏览器时两者一起收掉。
-`webpilot_upload` 仍收本机绝对路径（须在 `uploadRoots` 内，默认 `~/workspace`、`~/Downloads` 与下载目录），插件把文件送到远端（保留原文件名，包括中文和空格）；下载会取回本机
+`webpilot_upload` 仍收本机绝对路径（须在 `uploadRoots` 内，默认同上），插件把文件送到远端（保留原文件名，包括中文和空格）；下载会取回本机
 `downloadsDir`。远端模式固定 headless，`profileDir` 返回远端 host 的 profile 路径；去掉 `remote` 块即回退本地 Chrome。
 镜像入口每次启动清掉旧 tab 会话快照；容器强制 `LANG=C.UTF-8`，否则 Chromium 在 C locale 下会丢弃非 ASCII
 上传路径（Chromium issue 40719293）。远端 Chrome 还带 `--disable-component-update`，每次启动清理
@@ -205,12 +222,28 @@ glibc 跑不了新版 Chromium）。每个浏览器实例起一条 SSH ControlMa
 `<baseDir>/logs/remote-browser.log` 记录起停/失败，`<baseDir>/logs/last-chrome.log` 保留最后一次容器日志；
 `status.remote.logsDir` 给出这个目录。Cookies、Local State、Local Storage、IndexedDB 等登录数据不会被清理。
 
+本地与远端都会持有 profile 租约（`profileLock`，默认开）：本地是 profile 旁的 `profile.lock`（pid/host/token，
+死锁自动回收），远端是 `<baseDir>/browser.lock`（1 分钟心跳、5 分钟过期）。第二个实例会得到 `PROFILE_IN_USE`，
+不会再误杀正在运行的远端容器。
+
+### 连接已有 Chrome（attach）
+
+配置 `attachPort: 9222`（与 `remote` 互斥）可连接到环回 CDP 上的已有 Chrome/Chromium。WebPilot 只连接，
+不启动、不关闭目标浏览器；`stop()` 只 detach，不删用户 profile。这个端口等价于浏览器控制权，只应绑环回
+或经 SSH 隧道；较新的 Chrome 通常要求用独立的 `--user-data-dir` 启动才允许开调试端口。
+
+### 值守预热
+
+`warmupTimes: ['05:50', '11:50', '17:50', '23:50']` 会在宿主本地时间预启动共享浏览器，让定时任务的首个
+动作不必冷启动；`idleShutdownMinutes` 仍会在任务窗口后回收，不会永久常驻。
+
 
 ## 验收
 
 ```sh
-npm test                     # 纯逻辑单测 18 条（node:test）：地址归一化、失效 ref 文案、特效框过滤、交接状态机、快照文本投影
-node e2e/backend-smoke.mjs   # 宿主半：真实 Chrome、fx 顺序、点击真到页面、截图、ref 契约（不依赖 DSH）
+npm test                     # 纯逻辑单测 89 条（node:test）：地址归一化、失效 ref、策略覆盖、遥测、租约、warmup、diff、脱敏、上传路径策略、批量/回执等
+node e2e/backend-smoke.mjs   # 宿主半：真实 Chrome、fx 顺序、点击真到页面、截图、ref 契约（182 条，不依赖 DSH）
+node e2e/remote-smoke.mjs    # 远端 SSH+Docker Chromium 冒烟（72 条；需 WEBPILOT_REMOTE_*）
 node e2e/routes-smoke.mjs    # HTTP：鉴权闸门、health/sessions/state、open→close
 node e2e/auto-reveal.mjs     # 全新 Chrome profile：有页面时右栏自动展开、手动收起后不重开
 node e2e/address-bar.mjs     # 面板地址栏：输入→回车→真跳转、裸词拒绝、Ctrl+L/Esc、无文字重叠
@@ -221,8 +254,9 @@ node e2e/run-all.mjs         # 串起来跑，写一份 e2e/shots/run-all-*/summ
 验收走的是**隔离 dev 实例**（`DSH_HOME=~/workspace/.dsh-dev`，端口 3090，raw CDP 驱动，无 Playwright），
 永远不会碰线上 3080；步骤与产物说明见 `e2e/README.md`。
 
-本机实测（2026-12-11，1.10.0）：`npm test` **26/26**；`run-all` **5/5 步全 PASS** —— backend 167/167、routes 23/23、auto-reveal 15/15、address-bar 16/16、gui-verify 24/24。
-backend 新增的 12 条 ref 断言覆盖：重渲染后编号不变、旧编号仍点中它当初指的元素、失效编号被拒绝且不误点别人、退役编号不复用、克隆节点后编号仍唯一、歧义文字列候选。
+2026-12-30（1.15.0）：`npm test` **89/89**；tencentOS 远端 `backend-smoke` **182/182**、`remote-smoke` **72/72**（导航精简回执、诊断与脱敏、links/diff、
+动作回执、batch、eval 快速失败、截图选项、stale 自愈与删行不误点邻居、租约冲突、attach、重启持久化）。按本机约定不在 DSH 主机
+启动 Chromium，因此这两套 e2e 都在 tencentOS 容器里跑；GUI 未在本机重跑。
 
 早先记录（2026-11-18，1.0.0）：`run-all` **5/5 步全 PASS** —— backend 57/57、routes 23/23、auto-reveal 15/15、address-bar 16/16、gui-verify 24/24；
 截图见 `e2e/shots/<run>/`（`hero/hero-panel.png` 为面板 + 页面 + HUD 的成品图，`03-panel-standby.png` 为空态）。
@@ -246,7 +280,7 @@ backend 新增的 12 条 ref 断言覆盖：重渲染后编号不变、旧编号
 - 面板与 WebSocket 和 DSH Web UI **同一套认证**（DSH ≤0.3 用 `connection.requestRejection`；0.4+ 用 `connection.isTrustedRequest` + `connection:authentication.authenticate`）；能看面板的人本来就能操作宿主浏览器。
 - 会话之间隔离的是**页面状态**，不是身份：共享 profile 意味着所有会话共享同一批登录态——这是产品意义所在，也是风险所在。
 - profile 里是真实会话，只留在宿主本地，不上传。
-- CDP 端口只绑 127.0.0.1；输入回灌只走基线白名单消息，不向页面暴露 `Runtime.evaluate`。
+- CDP 端口只绑 127.0.0.1，且启动参数不带 `--remote-allow-origins=*`（Node CDP 客户端不带 Origin，Chrome 默认拒绝未知 Origin）；输入回灌只走基线白名单消息，不向页面暴露 `Runtime.evaluate`。
 - 尽量用非 root 跑 Chrome 并保留沙箱；只在宿主是 root 时才自动补 `--no-sandbox`。
 - 反爬提示：headless 的 UA 已修正 + 关闭 `AutomationControlled`；交互式人机验证可由人在面板上点过，**静默 managed 挑战是硬阻断**（如 zh.minecraft.wiki），遇到会如实说明。
 
